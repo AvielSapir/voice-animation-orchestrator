@@ -348,6 +348,7 @@
 
 <script>
     const TARGET_SAMPLE_RATE = 16000;
+    const BATCH_TARGET_BYTES = 8000; // ~250ms of 16kHz 16-bit mono PCM
     const sessionId = "browser-" + Math.random().toString(36).slice(2, 10);
 
     const micBtn = document.getElementById("micBtn");
@@ -369,6 +370,21 @@
     let sourceNode = null;
     let processorNode = null;
     let sendQueue = Promise.resolve();
+    let pendingChunks = [];
+    let pendingBytes = 0;
+
+    function flushPendingPcm() {
+        if (pendingBytes === 0) return;
+        const merged = new Uint8Array(pendingBytes);
+        let offset = 0;
+        for (const chunk of pendingChunks) {
+            merged.set(chunk, offset);
+            offset += chunk.length;
+        }
+        pendingChunks = [];
+        pendingBytes = 0;
+        sendQueue = sendQueue.then(() => sendChunk(merged));
+    }
 
     function setVadBadge(state, label) {
         vadBadge.className = "status-pill " + (state || "");
@@ -520,7 +536,11 @@
                     liveLevel = Math.min(1, rms * 8);
 
                     const pcmBytes = downsampleTo16kPcm16(input, audioCtx.sampleRate);
-                    sendQueue = sendQueue.then(() => sendChunk(pcmBytes));
+                    pendingChunks.push(pcmBytes);
+                    pendingBytes += pcmBytes.length;
+                    if (pendingBytes >= BATCH_TARGET_BYTES) {
+                        flushPendingPcm();
+                    }
                 };
 
                 sourceNode.connect(processorNode);
@@ -536,6 +556,7 @@
             }
         } else {
             recording = false;
+            flushPendingPcm();
             isSpeechActive = false;
             liveLevel = 0;
             if (processorNode) processorNode.disconnect();
@@ -549,6 +570,8 @@
     });
 
     resetBtn.addEventListener("click", async () => {
+        pendingChunks = [];
+        pendingBytes = 0;
         isSpeechActive = false;
         liveLevel = 0;
         transcriptLog.innerHTML = "";
