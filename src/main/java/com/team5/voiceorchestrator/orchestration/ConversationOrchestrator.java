@@ -6,6 +6,7 @@ import com.team5.voiceorchestrator.config.OrchestratorProperties;
 import com.team5.voiceorchestrator.contracts.AiTurnRequest;
 import com.team5.voiceorchestrator.contracts.TherapistTranscriptEvent;
 import com.team5.voiceorchestrator.contracts.UnityResponsePacket;
+import com.team5.voiceorchestrator.orchestration.LatencyTracker.Stage;
 import com.team5.voiceorchestrator.voice.SttClient;
 import com.team5.voiceorchestrator.voice.TtsClient;
 import com.team5.voiceorchestrator.voice.VadDetector;
@@ -13,7 +14,9 @@ import com.team5.voiceorchestrator.voice.VadDetector.VadResult;
 import com.team5.voiceorchestrator.voice.VadDetector.VadState;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayOutputStream;
@@ -25,6 +28,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 /**
@@ -46,6 +50,9 @@ public class ConversationOrchestrator {
     private final ObjectProvider<TtsClient> ttsClientProvider;
     private final ObjectProvider<TherapistEventPublisher> therapistEventPublisherProvider;
     private final ObjectProvider<UnityResponsePublisher> unityResponsePublisherProvider;
+    private final ObjectProvider<TurnManager> turnManagerProvider;
+    private final ObjectProvider<AnimationMapper> animationMapperProvider;
+    private final ObjectProvider<LatencyTracker> latencyTrackerProvider;
     private final ConcurrentHashMap<String, String> pendingLiveSteering = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, ByteArrayOutputStream> fallbackAudioBuffers = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, CompletableFuture<Void>> sessionTurnQueues = new ConcurrentHashMap<>();
@@ -59,6 +66,32 @@ public class ConversationOrchestrator {
             ObjectProvider<TtsClient> ttsClientProvider,
             ObjectProvider<TherapistEventPublisher> therapistEventPublisherProvider,
             ObjectProvider<UnityResponsePublisher> unityResponsePublisherProvider) {
+        this(
+                properties,
+                vadDetectorProvider,
+                sttClientProvider,
+                aiClientProvider,
+                ttsClientProvider,
+                therapistEventPublisherProvider,
+                unityResponsePublisherProvider,
+                emptyProvider(),
+                emptyProvider(),
+                emptyProvider()
+        );
+    }
+
+    @Autowired
+    public ConversationOrchestrator(
+            OrchestratorProperties properties,
+            ObjectProvider<VadDetector> vadDetectorProvider,
+            ObjectProvider<SttClient> sttClientProvider,
+            ObjectProvider<AiClient> aiClientProvider,
+            ObjectProvider<TtsClient> ttsClientProvider,
+            ObjectProvider<TherapistEventPublisher> therapistEventPublisherProvider,
+            ObjectProvider<UnityResponsePublisher> unityResponsePublisherProvider,
+            ObjectProvider<TurnManager> turnManagerProvider,
+            ObjectProvider<AnimationMapper> animationMapperProvider,
+            ObjectProvider<LatencyTracker> latencyTrackerProvider) {
         this.properties = properties;
         this.vadDetectorProvider = vadDetectorProvider;
         this.sttClientProvider = sttClientProvider;
@@ -66,6 +99,9 @@ public class ConversationOrchestrator {
         this.ttsClientProvider = ttsClientProvider;
         this.therapistEventPublisherProvider = therapistEventPublisherProvider;
         this.unityResponsePublisherProvider = unityResponsePublisherProvider;
+        this.turnManagerProvider = turnManagerProvider;
+        this.animationMapperProvider = animationMapperProvider;
+        this.latencyTrackerProvider = latencyTrackerProvider;
     }
 
     /**
@@ -89,6 +125,22 @@ public class ConversationOrchestrator {
             return;
         }
         pendingLiveSteering.put(sessionId, instruction);
+    }
+
+    /**
+     * Handles an explicit or VAD-triggered barge-in for {@code sessionId}, cancelling any
+     * in-flight turn so stale audio/transcripts are not published.
+     *
+     * @param sessionId active child session identifier
+     */
+    public void handleBargeIn(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return;
+        }
+        TurnManager turnManager = turnManagerProvider.getIfAvailable();
+        if (turnManager != null) {
+            turnManager.handleBargeIn(sessionId);
+        }
     }
 
     /**
@@ -116,9 +168,14 @@ public class ConversationOrchestrator {
         }
 
         byte[] utteranceAudio;
+        long vadStartNs = System.nanoTime();
         VadDetector vad = vadDetectorProvider.getIfAvailable();
         if (vad != null) {
             VadResult vadResult = vad.processChunk(sessionId, audioChunk);
+            if (vadResult.state() == VadState.SPEECH_START) {
+                handleBargeIn(sessionId);
+                return CompletableFuture.completedFuture(Optional.empty());
+            }
             if (vadResult.state() != VadState.SPEECH_END || vadResult.utteranceAudio() == null) {
                 return CompletableFuture.completedFuture(Optional.empty());
             }
@@ -132,8 +189,9 @@ public class ConversationOrchestrator {
                 return CompletableFuture.completedFuture(Optional.empty());
             }
         }
+        long vadMs = Math.max(0L, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - vadStartNs));
 
-        return enqueueTurn(sessionId, () -> executeTurn(sessionId, utteranceAudio, stt, ai, tts));
+        return enqueueTurn(sessionId, () -> executeTurn(sessionId, utteranceAudio, vadMs, stt, ai, tts));
     }
 
     private CompletableFuture<Optional<UnityResponsePacket>> enqueueTurn(
@@ -172,47 +230,93 @@ public class ConversationOrchestrator {
     private CompletableFuture<Optional<UnityResponsePacket>> executeTurn(
             String sessionId,
             byte[] utteranceAudio,
+            long vadMs,
             SttClient stt,
             AiClient ai,
             TtsClient tts) {
         String turnId = UUID.randomUUID().toString();
         int sampleRateHz = properties.getAudio().getSampleRateHz();
+        TurnManager turnManager = turnManagerProvider.getIfAvailable();
+        AnimationMapper animationMapper = animationMapperProvider.getIfAvailable();
+        LatencyTracker latencyTracker = latencyTrackerProvider.getIfAvailable();
+
+        if (turnManager != null) {
+            turnManager.startTurn(sessionId, turnId);
+        }
+        if (latencyTracker != null) {
+            latencyTracker.startTurn(sessionId, turnId);
+            latencyTracker.recordStage(sessionId, turnId, Stage.VAD, vadMs);
+            latencyTracker.startStage(sessionId, turnId, Stage.STT);
+        }
 
         return stt.transcribe(sessionId, utteranceAudio)
                 .thenCompose(transcript -> {
-                    if (permanentlyClosedSessions.contains(sessionId)) {
+                    if (latencyTracker != null) {
+                        latencyTracker.endStage(sessionId, turnId, Stage.STT);
+                    }
+                    if (isTurnCancelledOrClosed(turnManager, sessionId, turnId)) {
                         return CompletableFuture.completedFuture(Optional.<UnityResponsePacket>empty());
                     }
                     publishTherapistEvent(TherapistTranscriptEvent.childUtterance(
                             sessionId, turnId, transcript, System.currentTimeMillis()));
                     String liveSteering = pendingLiveSteering.remove(sessionId);
+                    if (latencyTracker != null) {
+                        latencyTracker.startStage(sessionId, turnId, Stage.AI);
+                    }
                     return ai.requestTurn(new AiTurnRequest(sessionId, transcript, liveSteering))
                             .thenCompose(aiResponse -> {
-                                if (permanentlyClosedSessions.contains(sessionId)) {
+                                if (latencyTracker != null) {
+                                    latencyTracker.endStage(sessionId, turnId, Stage.AI);
+                                }
+                                if (isTurnCancelledOrClosed(turnManager, sessionId, turnId)) {
                                     return CompletableFuture.completedFuture(Optional.<UnityResponsePacket>empty());
                                 }
+                                String animationTriggerId = animationMapper != null
+                                        ? animationMapper.mapOrFallback(aiResponse.animationTriggerId())
+                                        : aiResponse.animationTriggerId();
                                 publishTherapistEvent(TherapistTranscriptEvent.characterReply(
                                         sessionId,
                                         turnId,
                                         aiResponse.replyText(),
-                                        aiResponse.animationTriggerId(),
+                                        animationTriggerId,
                                         System.currentTimeMillis()));
+                                if (latencyTracker != null) {
+                                    latencyTracker.startStage(sessionId, turnId, Stage.TTS);
+                                }
                                 return tts.synthesize(sessionId, aiResponse.replyText(), aiResponse.ttsDirectives())
                                         .thenApply(audioBytes -> {
+                                            if (latencyTracker != null) {
+                                                latencyTracker.endStage(sessionId, turnId, Stage.TTS);
+                                            }
+                                            if (isTurnCancelledOrClosed(turnManager, sessionId, turnId)) {
+                                                return Optional.<UnityResponsePacket>empty();
+                                            }
                                             UnityResponsePacket packet = new UnityResponsePacket(
                                                     sessionId,
                                                     turnId,
                                                     Base64.getEncoder().encodeToString(audioBytes),
                                                     sampleRateHz,
-                                                    aiResponse.animationTriggerId(),
+                                                    animationTriggerId,
                                                     List.of()
                                             );
                                             publishUnityResponse(packet);
+                                            if (latencyTracker != null) {
+                                                latencyTracker.completeTurn(sessionId, turnId);
+                                            }
+                                            if (turnManager != null) {
+                                                turnManager.completeTurn(sessionId, turnId);
+                                            }
                                             return Optional.of(packet);
                                         });
                             });
                 })
                 .exceptionally(ex -> {
+                    if (latencyTracker != null) {
+                        latencyTracker.completeTurn(sessionId, turnId);
+                    }
+                    if (turnManager != null) {
+                        turnManager.completeTurn(sessionId, turnId);
+                    }
                     Throwable cause = ex instanceof CompletionException && ex.getCause() != null ? ex.getCause() : ex;
                     if (cause instanceof AiSessionClosedException) {
                         log.info("Team 3 reported session '{}' closed (HTTP 410); stopping turns and cleaning up.", sessionId);
@@ -241,7 +345,46 @@ public class ConversationOrchestrator {
         if (vad != null) {
             vad.resetSession(sessionId);
         }
+        TurnManager turnManager = turnManagerProvider.getIfAvailable();
+        if (turnManager != null) {
+            turnManager.onSessionClosed(sessionId);
+        }
+        LatencyTracker latencyTracker = latencyTrackerProvider.getIfAvailable();
+        if (latencyTracker != null) {
+            latencyTracker.onSessionClosed(sessionId);
+        }
         log.debug("Cleaned up orchestrator state for closed session '{}'.", sessionId);
+    }
+
+    private boolean isTurnCancelledOrClosed(TurnManager turnManager, String sessionId, String turnId) {
+        if (permanentlyClosedSessions.contains(sessionId)) {
+            return true;
+        }
+        return turnManager != null && !turnManager.isTurnActive(sessionId, turnId);
+    }
+
+    private static <T> ObjectProvider<T> emptyProvider() {
+        return new ObjectProvider<>() {
+            @Override
+            public T getObject(Object... args) throws BeansException {
+                return null;
+            }
+
+            @Override
+            public T getIfAvailable() throws BeansException {
+                return null;
+            }
+
+            @Override
+            public T getIfUnique() throws BeansException {
+                return null;
+            }
+
+            @Override
+            public T getObject() throws BeansException {
+                return null;
+            }
+        };
     }
 
     private byte[] processFallbackChunk(String sessionId, byte[] audioChunk) {

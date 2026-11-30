@@ -242,6 +242,90 @@ class ConversationOrchestratorTest {
         assertThat(aiCalls.get()).isEqualTo(1);
     }
 
+    @Test
+    void bargeInCancelsInFlightTurnAndAnimationMapperFallsBackSafely() {
+        OrchestratorProperties properties = new OrchestratorProperties();
+        TurnManager turnManager = new TurnManager();
+        AnimationMapper animationMapper = new AnimationMapper();
+        LatencyTracker latencyTracker = new LatencyTracker();
+
+        List<TherapistTranscriptEvent> therapistEvents = new java.util.concurrent.CopyOnWriteArrayList<>();
+        List<UnityResponsePacket> unityPackets = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+        java.util.concurrent.CountDownLatch aiStarted = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch allowAiFinish = new java.util.concurrent.CountDownLatch(1);
+
+        VadDetector vad = new VadDetector() {
+            @Override
+            public VadResult processChunk(String sessionId, byte[] audioChunk) {
+                if (audioChunk.length == 1 && audioChunk[0] == 99) {
+                    return new VadResult(VadState.SPEECH_START, null);
+                }
+                return new VadResult(VadState.SPEECH_END, audioChunk);
+            }
+
+            @Override
+            public void resetSession(String sessionId) {
+            }
+        };
+
+        SttClient stt = (sessionId, audioBytes) -> CompletableFuture.completedFuture("טקסט ילד");
+        AiClient ai = request -> CompletableFuture.supplyAsync(() -> {
+            aiStarted.countDown();
+            try {
+                allowAiFinish.await(2, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+            return new AiTurnResponse("תשובה מהדמות", Map.of("emotion", "warm"), "invalid_trigger");
+        });
+        TtsClient tts = (sessionId, text, directives) -> CompletableFuture.completedFuture(new byte[]{1, 2, 3, 4});
+
+        ConversationOrchestrator orchestrator = new ConversationOrchestrator(
+                properties,
+                providerOf(vad),
+                providerOf(stt),
+                providerOf(ai),
+                providerOf(tts),
+                providerOf(therapistEvents::add),
+                providerOf(unityPackets::add),
+                providerOf(turnManager),
+                providerOf(animationMapper),
+                providerOf(latencyTracker)
+        );
+
+        // Start turn 1 and trigger VAD SPEECH_START barge-in while AI is in flight
+        CompletableFuture<Optional<UnityResponsePacket>> cancelledFuture =
+                orchestrator.handleAudioChunk("barge-s1", new byte[]{1, 2});
+        try {
+            assertThat(aiStarted.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+
+        // Child starts speaking -> VadState.SPEECH_START triggers barge-in
+        assertThat(orchestrator.handleAudioChunk("barge-s1", new byte[]{99}).join()).isEmpty();
+        allowAiFinish.countDown();
+
+        assertThat(cancelledFuture.join()).isEmpty();
+        assertThat(unityPackets).isEmpty();
+        assertThat(therapistEvents)
+                .extracting(TherapistTranscriptEvent::speaker)
+                .containsExactly(TherapistTranscriptEvent.SPEAKER_CHILD);
+
+        // Next turn completes normally and AnimationMapper falls back "invalid_trigger" -> "talk_warm"
+        therapistEvents.clear();
+        Optional<UnityResponsePacket> secondResult = orchestrator.handleAudioChunk("barge-s1", new byte[]{3, 4}).join();
+        assertThat(secondResult).isPresent();
+        assertThat(secondResult.get().animationTriggerId()).isEqualTo(AnimationMapper.DEFAULT_SPEAKING_TRIGGER);
+        assertThat(unityPackets).hasSize(1);
+        assertThat(therapistEvents).hasSize(2);
+        assertThat(therapistEvents.get(1).animationTriggerId()).isEqualTo(AnimationMapper.DEFAULT_SPEAKING_TRIGGER);
+
+        orchestrator.onSessionClosed("barge-s1");
+        assertThat(turnManager.getActiveTurnId("barge-s1")).isEmpty();
+    }
+
     private static <T> ObjectProvider<T> providerOf(T instance) {
         return new ObjectProvider<>() {
             @Override
