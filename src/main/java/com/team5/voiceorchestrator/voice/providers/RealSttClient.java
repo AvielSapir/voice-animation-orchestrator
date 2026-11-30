@@ -66,7 +66,7 @@ public class RealSttClient implements SttClient {
         }).contentType(MediaType.parseMediaType("audio/wav"));
         bodyBuilder.part("model", properties.getStt().getModel());
         bodyBuilder.part("language", properties.getStt().getLanguage());
-        bodyBuilder.part("response_format", "json");
+        bodyBuilder.part("response_format", "verbose_json");
 
         MultiValueMap<String, HttpEntity<?>> multipartBody = bodyBuilder.build();
         Duration timeout = Duration.ofMillis(Math.max(500L, properties.getStt().getTimeoutMs()));
@@ -80,14 +80,33 @@ public class RealSttClient implements SttClient {
                 .retrieve()
                 .bodyToMono(GroqTranscriptionResponse.class)
                 .timeout(timeout)
-                .map(resp -> resp != null && resp.text() != null ? resp.text().trim() : "")
+                .map(resp -> extractSpeechText(resp, sessionId))
                 .doOnSuccess(text -> log.debug("Groq STT transcribed {} bytes for session '{}'.",
                         audioBytes.length, sessionId))
                 .doOnError(err -> log.error("Groq STT failed for session '{}': {}", sessionId, err.getMessage()))
                 .toFuture();
     }
 
+    private String extractSpeechText(GroqTranscriptionResponse resp, String sessionId) {
+        if (resp == null) {
+            return "";
+        }
+        if (resp.segments() != null && !resp.segments().isEmpty()) {
+            boolean allNoSpeech = resp.segments().stream()
+                    .allMatch(seg -> seg.no_speech_prob() != null && seg.no_speech_prob() >= 0.6);
+            if (allNoSpeech) {
+                log.debug("Filtered likely Whisper silence hallucination for session '{}': '{}'",
+                        sessionId, resp.text());
+                return "";
+            }
+        }
+        return resp.text() != null ? resp.text().trim() : "";
+    }
+
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record GroqTranscriptionResponse(String text) {
+    record GroqTranscriptionResponse(String text, java.util.List<Segment> segments) {
+        @JsonIgnoreProperties(ignoreUnknown = true)
+        record Segment(String text, Double no_speech_prob) {
+        }
     }
 }
