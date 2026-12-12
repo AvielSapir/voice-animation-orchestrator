@@ -39,17 +39,20 @@ public class VoiceTestController implements TurnDiagnosticsListener {
     private final ObjectProvider<VadDetector> vadDetectorProvider;
     private final ObjectProvider<SttClient> sttClientProvider;
     private final ObjectProvider<TtsClient> ttsClientProvider;
+    private final ObjectProvider<com.team5.voiceorchestrator.orchestration.ConversationOrchestrator> orchestratorProvider;
     private final ConcurrentHashMap<String, CopyOnWriteArrayList<SseEmitter>> chatEmitters = new ConcurrentHashMap<>();
 
     public VoiceTestController(
             OrchestratorProperties properties,
             ObjectProvider<VadDetector> vadDetectorProvider,
             ObjectProvider<SttClient> sttClientProvider,
-            ObjectProvider<TtsClient> ttsClientProvider) {
+            ObjectProvider<TtsClient> ttsClientProvider,
+            ObjectProvider<com.team5.voiceorchestrator.orchestration.ConversationOrchestrator> orchestratorProvider) {
         this.properties = properties;
         this.vadDetectorProvider = vadDetectorProvider;
         this.sttClientProvider = sttClientProvider;
         this.ttsClientProvider = ttsClientProvider;
+        this.orchestratorProvider = orchestratorProvider;
     }
 
     @PostMapping(value = "/vad-chunk", consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
@@ -122,6 +125,17 @@ public class VoiceTestController implements TurnDiagnosticsListener {
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_TYPE, "audio/wav")
                 .body(wavBytes);
+    }
+
+    @PostMapping("/tts-speed")
+    public ResponseEntity<Void> setTtsSpeed(
+            @RequestParam String sessionId,
+            @RequestParam double speed) {
+        var orchestrator = orchestratorProvider.getIfAvailable();
+        if (orchestrator != null) {
+            orchestrator.setSessionTtsSpeed(sessionId, speed);
+        }
+        return ResponseEntity.ok().build();
     }
 
     @GetMapping(value = "/chat-events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)

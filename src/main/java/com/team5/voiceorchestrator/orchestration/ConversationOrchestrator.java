@@ -55,6 +55,7 @@ public class ConversationOrchestrator {
     private final ObjectProvider<LatencyTracker> latencyTrackerProvider;
     private final ObjectProvider<TurnDiagnosticsListener> diagnosticsListenerProvider;
     private final ConcurrentHashMap<String, String> pendingLiveSteering = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Double> sessionTtsSpeeds = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, ByteArrayOutputStream> fallbackAudioBuffers = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, CompletableFuture<Void>> sessionTurnQueues = new ConcurrentHashMap<>();
     private final Set<String> permanentlyClosedSessions = ConcurrentHashMap.newKeySet();
@@ -154,6 +155,14 @@ public class ConversationOrchestrator {
             return;
         }
         pendingLiveSteering.put(sessionId, instruction);
+    }
+
+    public void setSessionTtsSpeed(String sessionId, double speed) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return;
+        }
+        double clamped = Math.max(0.6, Math.min(1.5, speed));
+        sessionTtsSpeeds.put(sessionId, clamped);
     }
 
     /**
@@ -331,7 +340,14 @@ public class ConversationOrchestrator {
                                     latencyTracker.startStage(sessionId, turnId, Stage.TTS);
                                 }
                                 long ttsStartNs = System.nanoTime();
-                                return tts.synthesize(sessionId, aiResponse.replyText(), aiResponse.ttsDirectives())
+                                java.util.Map<String, String> ttsDirectives = new java.util.HashMap<>(
+                                        aiResponse.ttsDirectives() != null ? aiResponse.ttsDirectives() : java.util.Map.of()
+                                );
+                                Double customSpeed = sessionTtsSpeeds.get(sessionId);
+                                if (customSpeed != null) {
+                                    ttsDirectives.put("speed", String.valueOf(customSpeed));
+                                }
+                                return tts.synthesize(sessionId, aiResponse.replyText(), ttsDirectives)
                                         .thenApply(audioBytes -> {
                                             long ttsMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - ttsStartNs);
                                             long totalMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - turnStartNs);

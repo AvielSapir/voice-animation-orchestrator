@@ -63,6 +63,8 @@ public class RealTtsClient implements TtsClient {
                 "encoding", "pcm_s16le",
                 "sample_rate", properties.getAudio().getSampleRateHz()
         ));
+        double speed = resolveSpeed(ttsDirectives);
+        payload.put("generation_config", Map.of("speed", speed));
 
         Duration timeout = Duration.ofMillis(Math.max(500L, properties.getTts().getTimeoutMs()));
 
@@ -80,5 +82,19 @@ public class RealTtsClient implements TtsClient {
                         bytes.length, sessionId))
                 .doOnError(err -> log.error("Cartesia TTS failed for session '{}': {}", sessionId, err.getMessage()))
                 .toFuture();
+    }
+
+    private static double resolveSpeed(Map<String, String> ttsDirectives) {
+        if (ttsDirectives != null) {
+            String raw = ttsDirectives.get("speed");
+            if (raw != null && !raw.isBlank()) {
+                try {
+                    double parsed = Double.parseDouble(raw.trim());
+                    return Math.max(0.6, Math.min(1.5, parsed));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return 1.0;
     }
 }
