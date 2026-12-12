@@ -53,6 +53,7 @@ public class ConversationOrchestrator {
     private final ObjectProvider<TurnManager> turnManagerProvider;
     private final ObjectProvider<AnimationMapper> animationMapperProvider;
     private final ObjectProvider<LatencyTracker> latencyTrackerProvider;
+    private final ObjectProvider<TurnDiagnosticsListener> diagnosticsListenerProvider;
     private final ConcurrentHashMap<String, String> pendingLiveSteering = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, ByteArrayOutputStream> fallbackAudioBuffers = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, CompletableFuture<Void>> sessionTurnQueues = new ConcurrentHashMap<>();
@@ -80,7 +81,6 @@ public class ConversationOrchestrator {
         );
     }
 
-    @Autowired
     public ConversationOrchestrator(
             OrchestratorProperties properties,
             ObjectProvider<VadDetector> vadDetectorProvider,
@@ -92,6 +92,34 @@ public class ConversationOrchestrator {
             ObjectProvider<TurnManager> turnManagerProvider,
             ObjectProvider<AnimationMapper> animationMapperProvider,
             ObjectProvider<LatencyTracker> latencyTrackerProvider) {
+        this(
+                properties,
+                vadDetectorProvider,
+                sttClientProvider,
+                aiClientProvider,
+                ttsClientProvider,
+                therapistEventPublisherProvider,
+                unityResponsePublisherProvider,
+                turnManagerProvider,
+                animationMapperProvider,
+                latencyTrackerProvider,
+                emptyProvider()
+        );
+    }
+
+    @Autowired
+    public ConversationOrchestrator(
+            OrchestratorProperties properties,
+            ObjectProvider<VadDetector> vadDetectorProvider,
+            ObjectProvider<SttClient> sttClientProvider,
+            ObjectProvider<AiClient> aiClientProvider,
+            ObjectProvider<TtsClient> ttsClientProvider,
+            ObjectProvider<TherapistEventPublisher> therapistEventPublisherProvider,
+            ObjectProvider<UnityResponsePublisher> unityResponsePublisherProvider,
+            ObjectProvider<TurnManager> turnManagerProvider,
+            ObjectProvider<AnimationMapper> animationMapperProvider,
+            ObjectProvider<LatencyTracker> latencyTrackerProvider,
+            ObjectProvider<TurnDiagnosticsListener> diagnosticsListenerProvider) {
         this.properties = properties;
         this.vadDetectorProvider = vadDetectorProvider;
         this.sttClientProvider = sttClientProvider;
@@ -102,6 +130,7 @@ public class ConversationOrchestrator {
         this.turnManagerProvider = turnManagerProvider;
         this.animationMapperProvider = animationMapperProvider;
         this.latencyTrackerProvider = latencyTrackerProvider;
+        this.diagnosticsListenerProvider = diagnosticsListenerProvider;
     }
 
     /**
@@ -239,6 +268,8 @@ public class ConversationOrchestrator {
         TurnManager turnManager = turnManagerProvider.getIfAvailable();
         AnimationMapper animationMapper = animationMapperProvider.getIfAvailable();
         LatencyTracker latencyTracker = latencyTrackerProvider.getIfAvailable();
+        TurnDiagnosticsListener diagnostics = diagnosticsListenerProvider.getIfAvailable();
+        long turnStartNs = System.nanoTime();
 
         if (turnManager != null) {
             turnManager.startTurn(sessionId, turnId);
@@ -249,13 +280,27 @@ public class ConversationOrchestrator {
             latencyTracker.startStage(sessionId, turnId, Stage.STT);
         }
 
+        long sttStartNs = System.nanoTime();
         return stt.transcribe(sessionId, utteranceAudio)
                 .thenCompose(transcript -> {
+                    long sttMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - sttStartNs);
                     if (latencyTracker != null) {
                         latencyTracker.endStage(sessionId, turnId, Stage.STT);
                     }
                     if (isTurnCancelledOrClosed(turnManager, sessionId, turnId)) {
                         return CompletableFuture.completedFuture(Optional.<UnityResponsePacket>empty());
+                    }
+                    if (transcript == null || transcript.isBlank()) {
+                        if (latencyTracker != null) {
+                            latencyTracker.completeTurn(sessionId, turnId);
+                        }
+                        if (turnManager != null) {
+                            turnManager.completeTurn(sessionId, turnId);
+                        }
+                        return CompletableFuture.completedFuture(Optional.<UnityResponsePacket>empty());
+                    }
+                    if (diagnostics != null) {
+                        diagnostics.onChildTranscript(sessionId, turnId, transcript);
                     }
                     publishTherapistEvent(TherapistTranscriptEvent.childUtterance(
                             sessionId, turnId, transcript, System.currentTimeMillis()));
@@ -263,8 +308,10 @@ public class ConversationOrchestrator {
                     if (latencyTracker != null) {
                         latencyTracker.startStage(sessionId, turnId, Stage.AI);
                     }
+                    long aiStartNs = System.nanoTime();
                     return ai.requestTurn(new AiTurnRequest(sessionId, transcript, liveSteering))
                             .thenCompose(aiResponse -> {
+                                long aiMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - aiStartNs);
                                 if (latencyTracker != null) {
                                     latencyTracker.endStage(sessionId, turnId, Stage.AI);
                                 }
@@ -283,8 +330,11 @@ public class ConversationOrchestrator {
                                 if (latencyTracker != null) {
                                     latencyTracker.startStage(sessionId, turnId, Stage.TTS);
                                 }
+                                long ttsStartNs = System.nanoTime();
                                 return tts.synthesize(sessionId, aiResponse.replyText(), aiResponse.ttsDirectives())
                                         .thenApply(audioBytes -> {
+                                            long ttsMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - ttsStartNs);
+                                            long totalMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - turnStartNs);
                                             if (latencyTracker != null) {
                                                 latencyTracker.endStage(sessionId, turnId, Stage.TTS);
                                             }
@@ -300,6 +350,11 @@ public class ConversationOrchestrator {
                                                     List.of()
                                             );
                                             publishUnityResponse(packet);
+                                            if (diagnostics != null) {
+                                                diagnostics.onCharacterTurnCompleted(
+                                                        sessionId, turnId, aiResponse.replyText(),
+                                                        animationTriggerId, sttMs, aiMs, ttsMs, totalMs);
+                                            }
                                             if (latencyTracker != null) {
                                                 latencyTracker.completeTurn(sessionId, turnId);
                                             }

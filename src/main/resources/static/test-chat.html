@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Team 5 + Team 3 Integration Test (WebSocket)</title>
+    <title>Voice Chat — Team 5 &amp; Team 3</title>
     <style>
         *, *::before, *::after { box-sizing: border-box; }
         html, body {
@@ -17,27 +17,35 @@
             font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
             -webkit-font-smoothing: antialiased;
         }
+        canvas#dotBg {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 0;
+        }
         .container {
-            max-width: 760px;
+            position: relative;
+            z-index: 1;
+            max-width: 780px;
             margin: 0 auto;
             height: 100vh;
             display: flex;
             flex-direction: column;
-            padding: 28px 28px 24px;
+            padding: 24px 28px 20px;
         }
         .toolbar {
             display: flex;
             align-items: center;
             justify-content: space-between;
             gap: 12px;
-            flex-wrap: wrap;
-            padding-bottom: 16px;
-            border-bottom: 1px solid #F3F4F6;
+            padding-bottom: 14px;
         }
         .title {
-            font-size: 0.9rem;
+            font-size: 0.88rem;
             font-weight: 600;
-            letter-spacing: 0.03em;
+            letter-spacing: 0.04em;
             color: #6B7280;
             text-transform: uppercase;
         }
@@ -45,29 +53,6 @@
             display: flex;
             align-items: center;
             gap: 8px;
-            flex-wrap: wrap;
-        }
-        .session-row {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            margin-top: 12px;
-            font-size: 0.85rem;
-            color: #6B7280;
-        }
-        input#sessionInput {
-            flex: 1;
-            min-width: 240px;
-            border: 1px solid #E5E7EB;
-            border-radius: 999px;
-            padding: 6px 14px;
-            font-size: 0.84rem;
-            font-family: monospace;
-            color: #111827;
-            outline: none;
-        }
-        input#sessionInput:focus {
-            border-color: #9CA3AF;
         }
         button {
             appearance: none;
@@ -80,15 +65,23 @@
             font-weight: 500;
             font-family: inherit;
             cursor: pointer;
+            transition: background 0.15s ease, box-shadow 0.2s ease;
         }
         button:hover:not(:disabled) { background: #1F2937; }
         button.recording {
             border-color: #22C55E;
             box-shadow: 0 0 12px rgba(34, 197, 94, 0.25);
         }
-        button:disabled { opacity: 0.45; cursor: not-allowed; }
+        button.icon-btn {
+            background: rgba(255, 255, 255, 0.9);
+            color: #374151;
+            padding: 7px 12px;
+            font-size: 1rem;
+            line-height: 1;
+        }
+        button.icon-btn:hover { background: #F3F4F6; }
         .pill {
-            font-size: 0.8rem;
+            font-size: 0.78rem;
             font-weight: 500;
             padding: 4px 12px;
             border-radius: 999px;
@@ -97,26 +90,51 @@
         }
         .pill.connected { background: #DCFCE7; color: #166534; }
         .pill.error { background: #FEE2E2; color: #991B1B; }
+
+        /* Compact 4-metric timing bar */
+        .metrics-bar {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 20px;
+            flex-wrap: wrap;
+            align-self: center;
+            background: rgba(255, 255, 255, 0.9);
+            border: 1px solid #E5E7EB;
+            border-radius: 999px;
+            padding: 6px 20px;
+            font-size: 0.8rem;
+            color: #6B7280;
+            margin-bottom: 6px;
+        }
+        .metric strong {
+            color: #111827;
+            font-weight: 600;
+            margin-left: 4px;
+        }
+
         .wave-stage {
-            flex: 0 0 170px;
+            flex: 0 0 150px;
             display: flex;
             align-items: center;
             justify-content: center;
         }
         canvas#waveCanvas {
             width: 100%;
-            max-width: 520px;
-            height: 120px;
+            max-width: 500px;
+            height: 115px;
             display: block;
         }
         .status-line {
             text-align: center;
-            font-size: 0.82rem;
+            font-size: 0.8rem;
             color: #9CA3AF;
-            min-height: 20px;
-            margin-bottom: 10px;
+            min-height: 18px;
+            margin-bottom: 8px;
         }
-        .turns {
+
+        /* Chat bubbles */
+        .chat-wrap {
             flex: 1;
             min-height: 0;
             overflow-y: auto;
@@ -124,70 +142,215 @@
             display: flex;
             flex-direction: column;
             gap: 10px;
-            padding: 4px 0;
+            padding: 6px 4px 12px;
         }
-        .turns::-webkit-scrollbar { display: none; }
-        .bubble {
-            align-self: flex-start;
-            max-width: 90%;
-            background: #F5F6F7;
-            border-radius: 16px;
-            padding: 12px 18px;
-            font-size: 0.95rem;
+        .chat-wrap::-webkit-scrollbar { display: none; }
+        .msg {
+            max-width: 78%;
+            padding: 11px 16px;
+            border-radius: 18px;
+            font-size: 0.97rem;
             line-height: 1.55;
+            unicode-bidi: plaintext;
+            animation: fadeUp 0.16s ease-out;
         }
-        .bubble-meta {
-            font-size: 0.78rem;
+        .msg.user {
+            align-self: flex-end;
+            background: #111827;
+            color: #FFFFFF;
+            border-bottom-right-radius: 6px;
+        }
+        .msg.ai {
+            align-self: flex-start;
+            background: rgba(245, 246, 247, 0.95);
+            color: #111827;
+            border: 1px solid #E5E7EB;
+            border-bottom-left-radius: 6px;
+        }
+        @keyframes fadeUp {
+            from { opacity: 0; transform: translateY(4px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        /* Side drawer for Session UUID */
+        .drawer-backdrop {
+            position: fixed;
+            inset: 0;
+            background: rgba(17, 24, 39, 0.14);
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.2s ease;
+            z-index: 10;
+        }
+        .drawer-backdrop.open {
+            opacity: 1;
+            pointer-events: auto;
+        }
+        .side-drawer {
+            position: fixed;
+            top: 0;
+            right: 0;
+            width: 320px;
+            max-width: 88vw;
+            height: 100vh;
+            background: #FFFFFF;
+            border-left: 1px solid #E5E7EB;
+            padding: 24px 22px;
+            transform: translateX(100%);
+            transition: transform 0.22s ease;
+            z-index: 11;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+        .side-drawer.open {
+            transform: translateX(0);
+        }
+        .drawer-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            font-size: 0.9rem;
+            font-weight: 600;
+            color: #111827;
+        }
+        .drawer-label {
+            font-size: 0.8rem;
             color: #6B7280;
-            margin-top: 4px;
+            margin-bottom: 6px;
+            display: block;
         }
+        input#sessionInput {
+            width: 100%;
+            border: 1px solid #E5E7EB;
+            border-radius: 10px;
+            padding: 9px 12px;
+            font-size: 0.82rem;
+            font-family: monospace;
+            color: #111827;
+            outline: none;
+        }
+        input#sessionInput:focus { border-color: #9CA3AF; }
+
         audio#replyAudio {
             width: 100%;
-            height: 40px;
-            margin-top: 10px;
+            height: 36px;
+            margin-top: 8px;
             display: none;
         }
         audio#replyAudio.visible { display: block; }
     </style>
 </head>
 <body>
+<canvas id="dotBg"></canvas>
+
 <main class="container">
     <div class="toolbar">
-        <span class="title">Team 5 ↔ Team 3 · WebSocket E2E</span>
+        <span class="title">Voice Chat · Team 5 ↔ Team 3</span>
         <div class="controls">
             <span id="wsPill" class="pill">Disconnected</span>
             <button id="micBtn">Start</button>
+            <button id="menuBtn" class="icon-btn" title="Session settings" aria-label="Session settings">&#8942;</button>
         </div>
     </div>
 
-    <div class="session-row">
-        <label for="sessionInput">Session UUID:</label>
-        <input id="sessionInput" type="text" value="11111111-1111-4111-8111-111111111111" />
+    <div class="metrics-bar" aria-label="Turn latency breakdown">
+        <span class="metric">STT:<strong id="mStt">—</strong></span>
+        <span class="metric">AI:<strong id="mAi">—</strong></span>
+        <span class="metric">TTS:<strong id="mTts">—</strong></span>
+        <span class="metric">Total:<strong id="mTotal">—</strong></span>
     </div>
 
     <div class="wave-stage">
-        <canvas id="waveCanvas" width="960" height="240"></canvas>
+        <canvas id="waveCanvas" width="960" height="230"></canvas>
     </div>
 
     <div class="status-line" id="statusLine"></div>
-    <div class="turns" id="turnsLog"></div>
+    <div class="chat-wrap" id="chatLog"></div>
     <audio id="replyAudio" controls></audio>
 </main>
 
+<div id="drawerBackdrop" class="drawer-backdrop"></div>
+<aside id="sideDrawer" class="side-drawer" aria-hidden="true">
+    <div class="drawer-head">
+        <span>Session Settings</span>
+        <button id="closeDrawerBtn" class="icon-btn" aria-label="Close">&times;</button>
+    </div>
+    <div>
+        <label class="drawer-label" for="sessionInput">Session UUID</label>
+        <input id="sessionInput" type="text" value="11111111-1111-4111-8111-111111111111" />
+    </div>
+</aside>
+
 <script>
+    /* Interactive black dot-grid background */
+    const bgCanvas = document.getElementById("dotBg");
+    const bgCtx = bgCanvas.getContext("2d");
+    let mouseX = -9999, mouseY = -9999;
+    const DOT_SPACING = 26, DOT_BASE_R = 1.05, DOT_MAX_R = 3.4, DOT_RADIUS = 115;
+
+    function resizeBg() {
+        const dpr = window.devicePixelRatio || 1;
+        bgCanvas.width = window.innerWidth * dpr;
+        bgCanvas.height = window.innerHeight * dpr;
+        bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    resizeBg();
+    window.addEventListener("resize", resizeBg);
+    window.addEventListener("mousemove", e => { mouseX = e.clientX; mouseY = e.clientY; });
+    window.addEventListener("mouseleave", () => { mouseX = -9999; mouseY = -9999; });
+
+    function drawDots() {
+        bgCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+        for (let y = DOT_SPACING / 2; y < window.innerHeight; y += DOT_SPACING) {
+            for (let x = DOT_SPACING / 2; x < window.innerWidth; x += DOT_SPACING) {
+                const d = Math.hypot(x - mouseX, y - mouseY);
+                const t = d < DOT_RADIUS ? (1 - d / DOT_RADIUS) : 0;
+                const r = DOT_BASE_R + t * t * (DOT_MAX_R - DOT_BASE_R);
+                bgCtx.fillStyle = `rgba(17, 24, 39, ${0.14 + t * 0.28})`;
+                bgCtx.beginPath();
+                bgCtx.arc(x, y, r, 0, Math.PI * 2);
+                bgCtx.fill();
+            }
+        }
+        requestAnimationFrame(drawDots);
+    }
+    requestAnimationFrame(drawDots);
+
+    /* Side drawer toggle */
+    const menuBtn = document.getElementById("menuBtn");
+    const closeDrawerBtn = document.getElementById("closeDrawerBtn");
+    const sideDrawer = document.getElementById("sideDrawer");
+    const drawerBackdrop = document.getElementById("drawerBackdrop");
+    function setDrawer(open) {
+        sideDrawer.classList.toggle("open", open);
+        drawerBackdrop.classList.toggle("open", open);
+        sideDrawer.setAttribute("aria-hidden", String(!open));
+    }
+    menuBtn.addEventListener("click", () => setDrawer(true));
+    closeDrawerBtn.addEventListener("click", () => setDrawer(false));
+    drawerBackdrop.addEventListener("click", () => setDrawer(false));
+
+    /* WebSocket + SSE chat pipeline */
     const TARGET_SAMPLE_RATE = 16000;
-    const SEND_CHUNK_BYTES = 3200; // 100ms of 16kHz 16-bit mono PCM
+    const SEND_CHUNK_BYTES = 3200; // 100ms PCM 16kHz 16-bit mono
 
     const micBtn = document.getElementById("micBtn");
     const wsPill = document.getElementById("wsPill");
     const sessionInput = document.getElementById("sessionInput");
     const statusLine = document.getElementById("statusLine");
-    const turnsLog = document.getElementById("turnsLog");
+    const chatLog = document.getElementById("chatLog");
     const replyAudio = document.getElementById("replyAudio");
     const waveCanvas = document.getElementById("waveCanvas");
     const waveCtx = waveCanvas.getContext("2d");
 
+    const mStt = document.getElementById("mStt");
+    const mAi = document.getElementById("mAi");
+    const mTts = document.getElementById("mTts");
+    const mTotal = document.getElementById("mTotal");
+
     let ws = null;
+    let sse = null;
     let recording = false;
     let liveLevel = 0;
     let smoothedLevel = 0;
@@ -203,6 +366,16 @@
     function setWsPill(cls, text) {
         wsPill.className = "pill " + (cls || "");
         wsPill.textContent = text;
+    }
+
+    function appendChat(role, text) {
+        if (!text || !text.trim()) return;
+        const div = document.createElement("div");
+        div.className = "msg " + role;
+        div.setAttribute("dir", "auto");
+        div.textContent = text.trim();
+        chatLog.appendChild(div);
+        chatLog.scrollTop = chatLog.scrollHeight;
     }
 
     function drawWave() {
@@ -292,13 +465,21 @@
         return new Blob([wav], { type: "audio/wav" });
     }
 
-    function appendTurnBubble(packet) {
-        const div = document.createElement("div");
-        div.className = "bubble";
-        div.innerHTML = `<div><strong>Response received</strong> · animation: <code>${packet.animationTriggerId}</code></div>
-            <div class="bubble-meta">turnId: ${packet.turnId} · ${packet.sampleRateHz}Hz</div>`;
-        turnsLog.appendChild(div);
-        turnsLog.scrollTop = turnsLog.scrollHeight;
+    function openDiagnosticsStream(sessionId) {
+        if (sse) sse.close();
+        sse = new EventSource(`/api/test/chat-events?sessionId=${encodeURIComponent(sessionId)}`);
+        sse.addEventListener("child", e => {
+            const data = JSON.parse(e.data);
+            appendChat("user", data.text);
+        });
+        sse.addEventListener("character", e => {
+            const data = JSON.parse(e.data);
+            appendChat("ai", data.text);
+            mStt.textContent = `${data.sttMs}ms`;
+            mAi.textContent = `${data.aiMs}ms`;
+            mTts.textContent = `${data.ttsMs}ms`;
+            mTotal.textContent = `${data.totalMs}ms`;
+        });
     }
 
     function openSocket(sessionId) {
@@ -323,8 +504,7 @@
                 try {
                     const msg = JSON.parse(event.data);
                     if (msg.audioBase64 && msg.turnId) {
-                        statusLine.textContent = "Playing character response...";
-                        appendTurnBubble(msg);
+                        statusLine.textContent = "";
                         const wavBlob = pcmBase64ToWavBlob(msg.audioBase64, msg.sampleRateHz);
                         if (currentAudioUrl) URL.revokeObjectURL(currentAudioUrl);
                         currentAudioUrl = URL.createObjectURL(wavBlob);
@@ -332,10 +512,10 @@
                         replyAudio.classList.add("visible");
                         await replyAudio.play().catch(() => {});
                     } else if (msg.type === "error") {
-                        statusLine.textContent = "Server error: " + (msg.message || "unknown");
+                        statusLine.textContent = msg.message || "Server error";
                     }
                 } catch (e) {
-                    statusLine.textContent = "Parse error: " + e.message;
+                    statusLine.textContent = e.message;
                 }
             };
 
@@ -354,11 +534,12 @@
         if (!recording) {
             const sessionId = sessionInput.value.trim();
             if (!sessionId) {
-                statusLine.textContent = "Session UUID is required.";
+                setDrawer(true);
                 return;
             }
             try {
-                statusLine.textContent = "Connecting WebSocket...";
+                statusLine.textContent = "Connecting...";
+                openDiagnosticsStream(sessionId);
                 ws = await openSocket(sessionId);
 
                 mediaStream = await navigator.mediaDevices.getUserMedia({
@@ -394,10 +575,11 @@
                 recording = true;
                 micBtn.textContent = "Stop";
                 micBtn.classList.add("recording");
-                statusLine.textContent = "Listening via WebSocket (/ws/unity)...";
+                statusLine.textContent = "Listening...";
             } catch (err) {
                 statusLine.textContent = err.message;
                 if (ws) ws.close();
+                if (sse) sse.close();
             }
         } else {
             recording = false;
@@ -416,6 +598,7 @@
                 }));
                 ws.close();
             }
+            if (sse) sse.close();
             micBtn.textContent = "Start";
             micBtn.classList.remove("recording");
             setWsPill("", "Disconnected");
