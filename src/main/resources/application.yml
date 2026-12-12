@@ -36,7 +36,7 @@ orchestrator:
       - openai/gpt-oss-20b
   stt:
     provider: ${STT_PROVIDER:groq}
-    model: ${STT_MODEL:whisper-large-v3-turbo}
+    model: ${STT_MODEL:whisper-large-v3}
     api-key: ${STT_API_KEY:${GROQ_API_KEY:}}
     language: he
     timeout-ms: 8000

@@ -260,7 +260,7 @@ public class OrchestratorProperties {
 
     public static class Stt {
         private String provider = "groq";
-        private String model = "whisper-large-v3-turbo";
+        private String model = "whisper-large-v3";
         private String apiKey = "";
         private String language = "he";
         private long timeoutMs = 4000;
