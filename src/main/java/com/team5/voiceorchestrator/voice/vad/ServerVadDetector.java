@@ -44,31 +44,43 @@ public class ServerVadDetector implements VadDetector {
         SessionState state = sessions.computeIfAbsent(sessionId, ignored -> new SessionState());
         synchronized (state) {
             if (energy >= energyThreshold) {
-                state.buffer.writeBytes(audioChunk);
-                state.speechDurationMs += chunkDurationMs;
-                state.silenceDurationMs = 0L;
-
                 if (!state.inSpeech) {
                     state.inSpeech = true;
+                    state.appendPreRoll();
+                    state.buffer.writeBytes(audioChunk);
+                    state.speechDurationMs += chunkDurationMs;
+                    state.silenceDurationMs = 0L;
+                    state.trailingSilenceBytes = 0;
                     log.debug("VAD speech_start for session '{}' (energy={}).", sessionId, energy);
                     return new VadResult(VadState.SPEECH_START, null);
                 }
+                state.buffer.writeBytes(audioChunk);
+                state.speechDurationMs += chunkDurationMs;
+                state.silenceDurationMs = 0L;
+                state.trailingSilenceBytes = 0;
                 return new VadResult(VadState.SPEECH_ACTIVE, null);
             }
 
             if (!state.inSpeech) {
+                state.recordPreRoll(audioChunk, computeBytesForMs(250));
                 return new VadResult(VadState.SILENCE, null);
             }
 
-            // Inside active speech: buffer trailing silence so short mid-sentence pauses are preserved.
+            // Inside active speech: buffer trailing silence up to silenceThresholdMs.
             state.buffer.writeBytes(audioChunk);
             state.silenceDurationMs += chunkDurationMs;
+            state.trailingSilenceBytes += audioChunk.length;
 
             if (state.silenceDurationMs < silenceThresholdMs) {
                 return new VadResult(VadState.SPEECH_ACTIVE, null);
             }
 
-            byte[] utterance = state.buffer.toByteArray();
+            byte[] rawUtterance = state.buffer.toByteArray();
+            int keepTrailingBytes = computeBytesForMs(180);
+            int trimBytes = Math.max(0, state.trailingSilenceBytes - keepTrailingBytes);
+            int finalLength = Math.max(0, rawUtterance.length - trimBytes);
+            byte[] utterance = java.util.Arrays.copyOf(rawUtterance, finalLength);
+
             boolean validSpeech = state.speechDurationMs >= minSpeechDurationMs;
             long capturedSpeechMs = state.speechDurationMs;
             state.reset();
@@ -90,6 +102,13 @@ public class ServerVadDetector implements VadDetector {
         if (sessionId != null) {
             sessions.remove(sessionId);
         }
+    }
+
+    private int computeBytesForMs(int ms) {
+        OrchestratorProperties.Audio audio = properties.getAudio();
+        int bytesPerSample = Math.max(1, audio.getBitsPerSample() / 8);
+        int bytesPerSecond = Math.max(1, audio.getSampleRateHz() * audio.getChannels() * bytesPerSample);
+        return Math.max(0, (int) ((bytesPerSecond * (long) ms) / 1000L));
     }
 
     private long computeChunkDurationMs(int byteCount) {
@@ -119,12 +138,37 @@ public class ServerVadDetector implements VadDetector {
         boolean inSpeech;
         long speechDurationMs;
         long silenceDurationMs;
+        int trailingSilenceBytes;
         final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        final java.util.ArrayDeque<byte[]> preRollQueue = new java.util.ArrayDeque<>();
+        int preRollBytes;
+
+        void recordPreRoll(byte[] chunk, int maxPreRollBytes) {
+            if (maxPreRollBytes <= 0 || chunk.length == 0) {
+                return;
+            }
+            preRollQueue.addLast(chunk);
+            preRollBytes += chunk.length;
+            while (preRollBytes > maxPreRollBytes && !preRollQueue.isEmpty()) {
+                byte[] removed = preRollQueue.removeFirst();
+                preRollBytes -= removed.length;
+            }
+        }
+
+        void appendPreRoll() {
+            while (!preRollQueue.isEmpty()) {
+                buffer.writeBytes(preRollQueue.removeFirst());
+            }
+            preRollBytes = 0;
+        }
 
         void reset() {
             inSpeech = false;
             speechDurationMs = 0L;
             silenceDurationMs = 0L;
+            trailingSilenceBytes = 0;
+            preRollQueue.clear();
+            preRollBytes = 0;
             buffer.reset();
         }
     }

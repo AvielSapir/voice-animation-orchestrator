@@ -66,6 +66,7 @@ public class RealSttClient implements SttClient {
         }).contentType(MediaType.parseMediaType("audio/wav"));
         bodyBuilder.part("model", properties.getStt().getModel());
         bodyBuilder.part("language", properties.getStt().getLanguage());
+        bodyBuilder.part("prompt", "שיחה טיפולית בעברית עם ילד.");
         bodyBuilder.part("response_format", "verbose_json");
 
         MultiValueMap<String, HttpEntity<?>> multipartBody = bodyBuilder.build();

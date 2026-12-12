@@ -20,7 +20,7 @@ orchestrator:
     bits-per-sample: 16
     chunk-duration-ms: 20
   vad:
-    silence-threshold-ms: 1000
+    silence-threshold-ms: 500
     energy-threshold: 0.025
     min-speech-duration-ms: 320
   ai:

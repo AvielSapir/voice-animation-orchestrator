@@ -59,8 +59,8 @@ class ServerVadDetectorTest {
 
         assertThat(endResult).isNotNull();
         assertThat(endResult.state()).isEqualTo(VadState.SPEECH_END);
-        // 15 speech + 20 pause + 10 speech + 50 silence = 95 chunks buffered
-        assertThat(endResult.utteranceAudio()).hasSize(95 * BYTES_PER_CHUNK);
+        // 15 speech + 20 pause + 10 speech + trimmed trailing silence (~180ms = 9 chunks) = 54 chunks
+        assertThat(endResult.utteranceAudio()).hasSize(54 * BYTES_PER_CHUNK);
     }
 
     @Test
