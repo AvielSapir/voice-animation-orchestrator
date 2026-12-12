@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Team 5 + Team 3 Integration Test (WebSocket)</title>
+    <style>
+        *, *::before, *::after { box-sizing: border-box; }
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: #FFFFFF;
+            color: #111827;
+            font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+            -webkit-font-smoothing: antialiased;
+        }
+        .container {
+            max-width: 760px;
+            margin: 0 auto;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            padding: 28px 28px 24px;
+        }
+        .toolbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+            padding-bottom: 16px;
+            border-bottom: 1px solid #F3F4F6;
+        }
+        .title {
+            font-size: 0.9rem;
+            font-weight: 600;
+            letter-spacing: 0.03em;
+            color: #6B7280;
+            text-transform: uppercase;
+        }
+        .controls {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        .session-row {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-top: 12px;
+            font-size: 0.85rem;
+            color: #6B7280;
+        }
+        input#sessionInput {
+            flex: 1;
+            min-width: 240px;
+            border: 1px solid #E5E7EB;
+            border-radius: 999px;
+            padding: 6px 14px;
+            font-size: 0.84rem;
+            font-family: monospace;
+            color: #111827;
+            outline: none;
+        }
+        input#sessionInput:focus {
+            border-color: #9CA3AF;
+        }
+        button {
+            appearance: none;
+            border: 1px solid #E5E7EB;
+            background: #111827;
+            color: #FFFFFF;
+            border-radius: 999px;
+            padding: 8px 18px;
+            font-size: 0.88rem;
+            font-weight: 500;
+            font-family: inherit;
+            cursor: pointer;
+        }
+        button:hover:not(:disabled) { background: #1F2937; }
+        button.recording {
+            border-color: #22C55E;
+            box-shadow: 0 0 12px rgba(34, 197, 94, 0.25);
+        }
+        button:disabled { opacity: 0.45; cursor: not-allowed; }
+        .pill {
+            font-size: 0.8rem;
+            font-weight: 500;
+            padding: 4px 12px;
+            border-radius: 999px;
+            background: #F3F4F6;
+            color: #4B5563;
+        }
+        .pill.connected { background: #DCFCE7; color: #166534; }
+        .pill.error { background: #FEE2E2; color: #991B1B; }
+        .wave-stage {
+            flex: 0 0 170px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        canvas#waveCanvas {
+            width: 100%;
+            max-width: 520px;
+            height: 120px;
+            display: block;
+        }
+        .status-line {
+            text-align: center;
+            font-size: 0.82rem;
+            color: #9CA3AF;
+            min-height: 20px;
+            margin-bottom: 10px;
+        }
+        .turns {
+            flex: 1;
+            min-height: 0;
+            overflow-y: auto;
+            scrollbar-width: none;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            padding: 4px 0;
+        }
+        .turns::-webkit-scrollbar { display: none; }
+        .bubble {
+            align-self: flex-start;
+            max-width: 90%;
+            background: #F5F6F7;
+            border-radius: 16px;
+            padding: 12px 18px;
+            font-size: 0.95rem;
+            line-height: 1.55;
+        }
+        .bubble-meta {
+            font-size: 0.78rem;
+            color: #6B7280;
+            margin-top: 4px;
+        }
+        audio#replyAudio {
+            width: 100%;
+            height: 40px;
+            margin-top: 10px;
+            display: none;
+        }
+        audio#replyAudio.visible { display: block; }
+    </style>
+</head>
+<body>
+<main class="container">
+    <div class="toolbar">
+        <span class="title">Team 5 ↔ Team 3 · WebSocket E2E</span>
+        <div class="controls">
+            <span id="wsPill" class="pill">Disconnected</span>
+            <button id="micBtn">Start</button>
+        </div>
+    </div>
+
+    <div class="session-row">
+        <label for="sessionInput">Session UUID:</label>
+        <input id="sessionInput" type="text" value="11111111-1111-4111-8111-111111111111" />
+    </div>
+
+    <div class="wave-stage">
+        <canvas id="waveCanvas" width="960" height="240"></canvas>
+    </div>
+
+    <div class="status-line" id="statusLine"></div>
+    <div class="turns" id="turnsLog"></div>
+    <audio id="replyAudio" controls></audio>
+</main>
+
+<script>
+    const TARGET_SAMPLE_RATE = 16000;
+    const SEND_CHUNK_BYTES = 3200; // 100ms of 16kHz 16-bit mono PCM
+
+    const micBtn = document.getElementById("micBtn");
+    const wsPill = document.getElementById("wsPill");
+    const sessionInput = document.getElementById("sessionInput");
+    const statusLine = document.getElementById("statusLine");
+    const turnsLog = document.getElementById("turnsLog");
+    const replyAudio = document.getElementById("replyAudio");
+    const waveCanvas = document.getElementById("waveCanvas");
+    const waveCtx = waveCanvas.getContext("2d");
+
+    let ws = null;
+    let recording = false;
+    let liveLevel = 0;
+    let smoothedLevel = 0;
+    let wavePhase = 0;
+    let audioCtx = null;
+    let mediaStream = null;
+    let sourceNode = null;
+    let processorNode = null;
+    let pendingBytes = [];
+    let pendingLen = 0;
+    let currentAudioUrl = null;
+
+    function setWsPill(cls, text) {
+        wsPill.className = "pill " + (cls || "");
+        wsPill.textContent = text;
+    }
+
+    function drawWave() {
+        const w = waveCanvas.width;
+        const h = waveCanvas.height;
+        const midY = h / 2;
+        waveCtx.clearRect(0, 0, w, h);
+
+        const active = recording && liveLevel > 0.04;
+        const target = active ? Math.min(1, liveLevel) : 0;
+        smoothedLevel += (target - smoothedLevel) * 0.22;
+        if (smoothedLevel < 0.005) smoothedLevel = 0;
+
+        waveCtx.save();
+        waveCtx.beginPath();
+        waveCtx.lineWidth = 3.2;
+        waveCtx.lineCap = "round";
+        waveCtx.strokeStyle = "#111827";
+
+        if (active) {
+            waveCtx.shadowColor = "rgba(34, 197, 94, 0.32)";
+            waveCtx.shadowBlur = 14;
+            wavePhase += 0.14;
+        }
+
+        const points = 90;
+        for (let i = 0; i <= points; i++) {
+            const x = (i / points) * w;
+            const normX = (i / points) * 2 - 1;
+            const env = Math.max(0, 1 - normX * normX);
+            const amp = smoothedLevel * (h * 0.36) * env;
+            const y = midY + Math.sin(i * 0.28 + wavePhase) * amp * 0.65
+                + Math.sin(i * 0.62 - wavePhase * 1.3) * amp * 0.35;
+            if (i === 0) waveCtx.moveTo(x, y);
+            else waveCtx.lineTo(x, y);
+        }
+        waveCtx.stroke();
+        waveCtx.restore();
+        requestAnimationFrame(drawWave);
+    }
+    requestAnimationFrame(drawWave);
+
+    function downsampleTo16kPcm16(samples, inputRate) {
+        let out = samples;
+        if (inputRate !== TARGET_SAMPLE_RATE) {
+            const ratio = inputRate / TARGET_SAMPLE_RATE;
+            const outLen = Math.floor(samples.length / ratio);
+            out = new Float32Array(outLen);
+            for (let i = 0; i < outLen; i++) {
+                const start = Math.floor(i * ratio);
+                const end = Math.min(samples.length, Math.floor((i + 1) * ratio));
+                let sum = 0;
+                for (let j = start; j < end; j++) sum += samples[j];
+                out[i] = sum / Math.max(1, end - start);
+            }
+        }
+        const buf = new ArrayBuffer(out.length * 2);
+        const view = new DataView(buf);
+        for (let i = 0; i < out.length; i++) {
+            const c = Math.max(-1, Math.min(1, out[i]));
+            view.setInt16(i * 2, c < 0 ? c * 0x8000 : c * 0x7FFF, true);
+        }
+        return new Uint8Array(buf);
+    }
+
+    function pcmBase64ToWavBlob(base64Pcm, sampleRateHz) {
+        const bin = atob(base64Pcm);
+        const pcmLen = bin.length;
+        const wav = new ArrayBuffer(44 + pcmLen);
+        const v = new DataView(wav);
+        const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); };
+        writeStr(0, "RIFF");
+        v.setUint32(4, 36 + pcmLen, true);
+        writeStr(8, "WAVE");
+        writeStr(12, "fmt ");
+        v.setUint32(16, 16, true);
+        v.setUint16(20, 1, true);
+        v.setUint16(22, 1, true);
+        v.setUint32(24, sampleRateHz || 16000, true);
+        v.setUint32(28, (sampleRateHz || 16000) * 2, true);
+        v.setUint16(32, 2, true);
+        v.setUint16(34, 16, true);
+        writeStr(36, "data");
+        v.setUint32(40, pcmLen, true);
+        const out = new Uint8Array(wav, 44);
+        for (let i = 0; i < pcmLen; i++) out[i] = bin.charCodeAt(i);
+        return new Blob([wav], { type: "audio/wav" });
+    }
+
+    function appendTurnBubble(packet) {
+        const div = document.createElement("div");
+        div.className = "bubble";
+        div.innerHTML = `<div><strong>Response received</strong> · animation: <code>${packet.animationTriggerId}</code></div>
+            <div class="bubble-meta">turnId: ${packet.turnId} · ${packet.sampleRateHz}Hz</div>`;
+        turnsLog.appendChild(div);
+        turnsLog.scrollTop = turnsLog.scrollHeight;
+    }
+
+    function openSocket(sessionId) {
+        return new Promise((resolve, reject) => {
+            const proto = location.protocol === "https:" ? "wss:" : "ws:";
+            const url = `${proto}//${location.host}/ws/unity?sessionId=${encodeURIComponent(sessionId)}`;
+            const socket = new WebSocket(url);
+            socket.binaryType = "arraybuffer";
+
+            socket.onopen = () => {
+                setWsPill("connected", "Connected");
+                socket.send(JSON.stringify({
+                    type: "session_start",
+                    sessionId,
+                    timestampMs: Date.now()
+                }));
+                resolve(socket);
+            };
+
+            socket.onmessage = async (event) => {
+                if (typeof event.data !== "string") return;
+                try {
+                    const msg = JSON.parse(event.data);
+                    if (msg.audioBase64 && msg.turnId) {
+                        statusLine.textContent = "Playing character response...";
+                        appendTurnBubble(msg);
+                        const wavBlob = pcmBase64ToWavBlob(msg.audioBase64, msg.sampleRateHz);
+                        if (currentAudioUrl) URL.revokeObjectURL(currentAudioUrl);
+                        currentAudioUrl = URL.createObjectURL(wavBlob);
+                        replyAudio.src = currentAudioUrl;
+                        replyAudio.classList.add("visible");
+                        await replyAudio.play().catch(() => {});
+                    } else if (msg.type === "error") {
+                        statusLine.textContent = "Server error: " + (msg.message || "unknown");
+                    }
+                } catch (e) {
+                    statusLine.textContent = "Parse error: " + e.message;
+                }
+            };
+
+            socket.onerror = () => {
+                setWsPill("error", "WS Error");
+                reject(new Error("WebSocket connection failed"));
+            };
+
+            socket.onclose = () => {
+                setWsPill("", "Disconnected");
+            };
+        });
+    }
+
+    micBtn.addEventListener("click", async () => {
+        if (!recording) {
+            const sessionId = sessionInput.value.trim();
+            if (!sessionId) {
+                statusLine.textContent = "Session UUID is required.";
+                return;
+            }
+            try {
+                statusLine.textContent = "Connecting WebSocket...";
+                ws = await openSocket(sessionId);
+
+                mediaStream = await navigator.mediaDevices.getUserMedia({
+                    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true }
+                });
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                sourceNode = audioCtx.createMediaStreamSource(mediaStream);
+                processorNode = audioCtx.createScriptProcessor(2048, 1, 1);
+
+                processorNode.onaudioprocess = (event) => {
+                    if (!recording || !ws || ws.readyState !== WebSocket.OPEN) return;
+                    const input = event.inputBuffer.getChannelData(0);
+                    let sumSq = 0;
+                    for (let i = 0; i < input.length; i++) sumSq += input[i] * input[i];
+                    liveLevel = Math.min(1, Math.sqrt(sumSq / Math.max(1, input.length)) * 8);
+
+                    const pcm = downsampleTo16kPcm16(input, audioCtx.sampleRate);
+                    pendingBytes.push(pcm);
+                    pendingLen += pcm.length;
+                    while (pendingLen >= SEND_CHUNK_BYTES) {
+                        const merged = new Uint8Array(pendingLen);
+                        let off = 0;
+                        for (const c of pendingBytes) { merged.set(c, off); off += c.length; }
+                        ws.send(merged.subarray(0, SEND_CHUNK_BYTES));
+                        const rem = merged.subarray(SEND_CHUNK_BYTES);
+                        pendingBytes = rem.length ? [rem] : [];
+                        pendingLen = rem.length;
+                    }
+                };
+
+                sourceNode.connect(processorNode);
+                processorNode.connect(audioCtx.destination);
+                recording = true;
+                micBtn.textContent = "Stop";
+                micBtn.classList.add("recording");
+                statusLine.textContent = "Listening via WebSocket (/ws/unity)...";
+            } catch (err) {
+                statusLine.textContent = err.message;
+                if (ws) ws.close();
+            }
+        } else {
+            recording = false;
+            liveLevel = 0;
+            pendingBytes = [];
+            pendingLen = 0;
+            if (processorNode) processorNode.disconnect();
+            if (sourceNode) sourceNode.disconnect();
+            if (mediaStream) mediaStream.getTracks().forEach(t => t.stop());
+            if (audioCtx) await audioCtx.close();
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({
+                    type: "session_end",
+                    sessionId: sessionInput.value.trim(),
+                    timestampMs: Date.now()
+                }));
+                ws.close();
+            }
+            micBtn.textContent = "Start";
+            micBtn.classList.remove("recording");
+            setWsPill("", "Disconnected");
+            statusLine.textContent = "";
+        }
+    });
+</script>
+</body>
+</html>
