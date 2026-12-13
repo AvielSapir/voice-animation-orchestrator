@@ -58,6 +58,13 @@ public class RealTtsClient implements TtsClient, WebSocket.Listener {
         this.webClient = webClientBuilder.build();
     }
 
+    public void warmup() {
+        String apiKey = properties.getTts().getApiKey();
+        if (apiKey != null && !apiKey.isBlank()) {
+            ensureWebSocket(apiKey);
+        }
+    }
+
     @Override
     public CompletableFuture<byte[]> synthesize(String sessionId, String text, Map<String, String> ttsDirectives) {
         String apiKey = properties.getTts().getApiKey();

@@ -145,6 +145,10 @@ public class ConversationOrchestrator {
     public void onSessionStarted(String sessionId) {
         if (sessionId != null && !sessionId.isBlank()) {
             permanentlyClosedSessions.remove(sessionId);
+            TtsClient tts = ttsClientProvider.getIfAvailable();
+            if (tts instanceof com.team5.voiceorchestrator.voice.providers.RealTtsClient realTts) {
+                realTts.warmup();
+            }
         }
     }
 
