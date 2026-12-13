@@ -8,6 +8,7 @@ import com.team5.voiceorchestrator.contracts.TherapistTranscriptEvent;
 import com.team5.voiceorchestrator.contracts.UnityResponsePacket;
 import com.team5.voiceorchestrator.orchestration.LatencyTracker.Stage;
 import com.team5.voiceorchestrator.voice.SttClient;
+import com.team5.voiceorchestrator.voice.StreamingSttClient;
 import com.team5.voiceorchestrator.voice.TtsClient;
 import com.team5.voiceorchestrator.voice.VadDetector;
 import com.team5.voiceorchestrator.voice.VadDetector.VadResult;
@@ -212,6 +213,16 @@ public class ConversationOrchestrator {
             VadResult vadResult = vad.processChunk(sessionId, audioChunk);
             if (vadResult.state() == VadState.SPEECH_START) {
                 handleBargeIn(sessionId);
+                notifyStage(sessionId, null, "vad");
+                if (stt instanceof StreamingSttClient streamingStt) {
+                    streamingStt.streamAudioChunk(sessionId, audioChunk);
+                }
+                return CompletableFuture.completedFuture(Optional.empty());
+            }
+            if (vadResult.state() == VadState.SPEECH_ACTIVE) {
+                if (stt instanceof StreamingSttClient streamingStt) {
+                    streamingStt.streamAudioChunk(sessionId, audioChunk);
+                }
                 return CompletableFuture.completedFuture(Optional.empty());
             }
             if (vadResult.state() != VadState.SPEECH_END || vadResult.utteranceAudio() == null) {
@@ -290,6 +301,7 @@ public class ConversationOrchestrator {
         }
 
         long sttStartNs = System.nanoTime();
+        notifyStage(sessionId, turnId, "stt");
         return stt.transcribe(sessionId, utteranceAudio)
                 .thenCompose(transcript -> {
                     long sttMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - sttStartNs);
@@ -300,6 +312,7 @@ public class ConversationOrchestrator {
                         return CompletableFuture.completedFuture(Optional.<UnityResponsePacket>empty());
                     }
                     if (transcript == null || transcript.isBlank()) {
+                        notifyStage(sessionId, turnId, "idle");
                         if (latencyTracker != null) {
                             latencyTracker.completeTurn(sessionId, turnId);
                         }
@@ -317,6 +330,7 @@ public class ConversationOrchestrator {
                     if (latencyTracker != null) {
                         latencyTracker.startStage(sessionId, turnId, Stage.AI);
                     }
+                    notifyStage(sessionId, turnId, "ai");
                     long aiStartNs = System.nanoTime();
                     return ai.requestTurn(new AiTurnRequest(sessionId, transcript, liveSteering))
                             .thenCompose(aiResponse -> {
@@ -339,6 +353,7 @@ public class ConversationOrchestrator {
                                 if (latencyTracker != null) {
                                     latencyTracker.startStage(sessionId, turnId, Stage.TTS);
                                 }
+                                notifyStage(sessionId, turnId, "tts");
                                 long ttsStartNs = System.nanoTime();
                                 java.util.Map<String, String> ttsDirectives = new java.util.HashMap<>(
                                         aiResponse.ttsDirectives() != null ? aiResponse.ttsDirectives() : java.util.Map.of()
@@ -494,6 +509,13 @@ public class ConversationOrchestrator {
         UnityResponsePublisher publisher = unityResponsePublisherProvider.getIfAvailable();
         if (publisher != null) {
             publisher.publish(packet);
+        }
+    }
+
+    private void notifyStage(String sessionId, String turnId, String stage) {
+        TurnDiagnosticsListener diagnostics = diagnosticsListenerProvider.getIfAvailable();
+        if (diagnostics != null) {
+            diagnostics.onStageChanged(sessionId, turnId, stage);
         }
     }
 }

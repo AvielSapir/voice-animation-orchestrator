@@ -51,7 +51,7 @@ public class ServerVadDetector implements VadDetector {
                     state.speechDurationMs += chunkDurationMs;
                     state.silenceDurationMs = 0L;
                     state.trailingSilenceBytes = 0;
-                    log.debug("VAD speech_start for session '{}' (energy={}).", sessionId, energy);
+                    log.info("VAD speech_start for session '{}' (energy={}).", sessionId, energy);
                     return new VadResult(VadState.SPEECH_START, null);
                 }
                 state.buffer.writeBytes(audioChunk);
@@ -91,7 +91,7 @@ public class ServerVadDetector implements VadDetector {
                 return new VadResult(VadState.SILENCE, null);
             }
 
-            log.debug("VAD speech_end for session '{}' (speech={}ms, bytes={}).",
+            log.info("VAD speech_end for session '{}' (speech={}ms, bytes={}).",
                     sessionId, capturedSpeechMs, utterance.length);
             return new VadResult(VadState.SPEECH_END, utterance);
         }

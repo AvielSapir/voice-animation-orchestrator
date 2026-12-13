@@ -25,15 +25,31 @@
             pointer-events: none;
             z-index: 0;
         }
-        .container {
+        .page-shell {
             position: relative;
             z-index: 1;
-            max-width: 780px;
+            max-width: 1120px;
             margin: 0 auto;
             height: 100vh;
+            display: grid;
+            grid-template-columns: 1fr 240px;
+            gap: 28px;
+            padding: 24px 28px 20px;
+        }
+        @media (max-width: 860px) {
+            .page-shell {
+                grid-template-columns: 1fr;
+            }
+            .pipeline-panel {
+                display: none !important;
+            }
+        }
+        .container {
+            min-width: 0;
+            min-height: 0;
+            height: 100%;
             display: flex;
             flex-direction: column;
-            padding: 24px 28px 20px;
         }
         .toolbar {
             display: flex;
@@ -73,7 +89,7 @@
             box-shadow: 0 0 12px rgba(34, 197, 94, 0.25);
         }
         button.icon-btn {
-            background: rgba(255, 255, 255, 0.9);
+            background: rgba(255, 255, 255, 0.92);
             color: #374151;
             padding: 7px 12px;
             font-size: 1rem;
@@ -99,7 +115,7 @@
             gap: 20px;
             flex-wrap: wrap;
             align-self: center;
-            background: rgba(255, 255, 255, 0.9);
+            background: rgba(255, 255, 255, 0.92);
             border: 1px solid #E5E7EB;
             border-radius: 999px;
             padding: 6px 20px;
@@ -114,7 +130,7 @@
         }
 
         .wave-stage {
-            flex: 0 0 150px;
+            flex: 0 0 135px;
             display: flex;
             align-items: center;
             justify-content: center;
@@ -122,7 +138,7 @@
         canvas#waveCanvas {
             width: 100%;
             max-width: 500px;
-            height: 115px;
+            height: 105px;
             display: block;
         }
         .status-line {
@@ -130,7 +146,7 @@
             font-size: 0.8rem;
             color: #9CA3AF;
             min-height: 18px;
-            margin-bottom: 8px;
+            margin-bottom: 6px;
         }
 
         /* Chat bubbles */
@@ -145,31 +161,217 @@
             padding: 6px 4px 12px;
         }
         .chat-wrap::-webkit-scrollbar { display: none; }
-        .msg {
+        .msg-group {
+            display: flex;
+            flex-direction: column;
             max-width: 78%;
+            animation: fadeUp 0.16s ease-out;
+        }
+        .msg-group.user {
+            align-self: flex-end;
+            align-items: flex-end;
+        }
+        .msg-group.ai {
+            align-self: flex-start;
+            align-items: flex-start;
+        }
+        .msg {
             padding: 11px 16px;
             border-radius: 18px;
             font-size: 0.97rem;
             line-height: 1.55;
             unicode-bidi: plaintext;
-            animation: fadeUp 0.16s ease-out;
         }
         .msg.user {
-            align-self: flex-end;
             background: #111827;
             color: #FFFFFF;
             border-bottom-right-radius: 6px;
         }
         .msg.ai {
-            align-self: flex-start;
             background: rgba(245, 246, 247, 0.95);
             color: #111827;
             border: 1px solid #E5E7EB;
             border-bottom-left-radius: 6px;
+            cursor: pointer;
+            transition: border-color 0.15s ease, background 0.15s ease;
+        }
+        .msg.ai:hover {
+            border-color: #D1D5DB;
+            background: #F9FAFB;
+        }
+        .msg-timings {
+            display: none;
+            margin-top: 6px;
+            padding: 6px 12px;
+            background: rgba(255, 255, 255, 0.96);
+            border: 1px solid #E5E7EB;
+            border-radius: 10px;
+            font-size: 0.76rem;
+            color: #4B5563;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+        .msg-timings.open {
+            display: inline-flex;
+        }
+        .msg-timings strong {
+            color: #111827;
+            font-weight: 600;
         }
         @keyframes fadeUp {
             from { opacity: 0; transform: translateY(4px); }
             to { opacity: 1; transform: translateY(0); }
+        }
+
+        /* Bottom centered Play button + speed control */
+        audio#replyAudio { display: none; }
+        .bottom-bar {
+            display: grid;
+            grid-template-columns: 1fr auto 1fr;
+            align-items: center;
+            padding-top: 10px;
+            gap: 12px;
+        }
+        .bottom-spacer { }
+        .play-btn {
+            width: 50px;
+            height: 50px;
+            padding: 0;
+            border-radius: 50%;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            background: rgba(255, 255, 255, 0.96);
+            color: #111827;
+            border: 1px solid #E5E7EB;
+            transition: border-color 0.2s ease, color 0.2s ease, transform 0.12s ease;
+        }
+        .play-btn svg {
+            width: 20px;
+            height: 20px;
+            fill: currentColor;
+        }
+        .play-btn:hover:not(:disabled) {
+            background: #F9FAFB;
+            transform: scale(1.04);
+        }
+        .play-btn:disabled {
+            opacity: 0.35;
+            cursor: not-allowed;
+        }
+        .play-btn.playing {
+            color: #2563EB;
+            border-color: #93C5FD;
+            animation: breatheBlue 1.8s ease-in-out infinite;
+        }
+        @keyframes breatheBlue {
+            0%, 100% {
+                box-shadow: 0 0 8px rgba(59, 130, 246, 0.22), 0 0 18px rgba(59, 130, 246, 0.12);
+            }
+            50% {
+                box-shadow: 0 0 18px rgba(59, 130, 246, 0.52), 0 0 32px rgba(59, 130, 246, 0.28);
+            }
+        }
+        .speed-bar {
+            justify-self: end;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 0.78rem;
+            color: #6B7280;
+        }
+        .speed-bar input[type="range"] {
+            width: 105px;
+            accent-color: #111827;
+            cursor: pointer;
+        }
+        .speed-val {
+            min-width: 34px;
+            font-weight: 600;
+            color: #111827;
+        }
+
+        /* Live Pipeline Diagram Sidebar */
+        .pipeline-panel {
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            padding: 16px 0;
+        }
+        .pipeline-card {
+            background: rgba(255, 255, 255, 0.92);
+            border: 1px solid #E5E7EB;
+            border-radius: 18px;
+            padding: 20px 18px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .pipeline-title {
+            font-size: 0.74rem;
+            font-weight: 600;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+            color: #9CA3AF;
+            margin-bottom: 16px;
+        }
+        .pipe-node {
+            width: 100%;
+            padding: 10px 12px;
+            border-radius: 12px;
+            border: 1px solid #E5E7EB;
+            background: #FFFFFF;
+            text-align: center;
+            transition: all 0.22s ease;
+        }
+        .pipe-node-title {
+            font-size: 0.84rem;
+            font-weight: 600;
+            color: #111827;
+        }
+        .pipe-node-sub {
+            font-size: 0.72rem;
+            color: #9CA3AF;
+            margin-top: 2px;
+        }
+        .pipe-node.active {
+            border-color: #111827;
+            box-shadow: 0 0 16px rgba(16, 185, 129, 0.28);
+            transform: scale(1.02);
+        }
+        .pipe-node.active.is-playback {
+            border-color: #93C5FD;
+            box-shadow: 0 0 16px rgba(59, 130, 246, 0.32);
+        }
+        .pipe-node.active .pipe-node-sub {
+            color: #4B5563;
+        }
+        .pipe-edge {
+            position: relative;
+            width: 2px;
+            height: 22px;
+            background: #E5E7EB;
+            overflow: hidden;
+        }
+        .pipe-edge.flowing::after {
+            content: "";
+            position: absolute;
+            left: -1px;
+            top: -10px;
+            width: 4px;
+            height: 12px;
+            border-radius: 999px;
+            background: #22C55E;
+            box-shadow: 0 0 8px rgba(34, 197, 94, 0.8);
+            animation: flowDown 0.7s linear infinite;
+        }
+        .pipe-edge.flowing.blue::after {
+            background: #3B82F6;
+            box-shadow: 0 0 8px rgba(59, 130, 246, 0.8);
+        }
+        @keyframes flowDown {
+            from { top: -12px; }
+            to { top: 24px; }
         }
 
         /* Side drawer for Session UUID */
@@ -203,9 +405,7 @@
             flex-direction: column;
             gap: 14px;
         }
-        .side-drawer.open {
-            transform: translateX(0);
-        }
+        .side-drawer.open { transform: translateX(0); }
         .drawer-head {
             display: flex;
             align-items: center;
@@ -231,93 +431,86 @@
             outline: none;
         }
         input#sessionInput:focus { border-color: #9CA3AF; }
-
-        audio#replyAudio {
-            display: none;
-        }
-        .bottom-bar {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 14px;
-            padding-top: 10px;
-        }
-        .play-btn {
-            display: inline-flex;
-            align-items: center;
-            gap: 7px;
-            background: rgba(255, 255, 255, 0.92);
-            color: #374151;
-            border: 1px solid #E5E7EB;
-            border-radius: 999px;
-            padding: 7px 16px;
-            font-size: 0.84rem;
-            font-weight: 500;
-            transition: all 0.2s ease;
-        }
-        .play-btn:hover:not(:disabled) {
-            background: #F9FAFB;
-        }
-        .play-btn.playing {
-            color: #1D4ED8;
-            border-color: #93C5FD;
-            box-shadow: 0 0 14px rgba(59, 130, 246, 0.34);
-        }
-        .speed-bar {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            font-size: 0.78rem;
-            color: #6B7280;
-        }
-        .speed-bar input[type="range"] {
-            width: 120px;
-            accent-color: #111827;
-            cursor: pointer;
-        }
-        .speed-val {
-            min-width: 34px;
-            font-weight: 600;
-            color: #111827;
-        }
     </style>
 </head>
 <body>
 <canvas id="dotBg"></canvas>
 
-<main class="container">
-    <div class="toolbar">
-        <span class="title">Voice Chat · Team 5 ↔ Team 3</span>
-        <div class="controls">
-            <span id="wsPill" class="pill">Disconnected</span>
-            <button id="micBtn">Start</button>
-            <button id="menuBtn" class="icon-btn" title="Session settings" aria-label="Session settings">&#8942;</button>
+<div class="page-shell">
+    <main class="container">
+        <div class="toolbar">
+            <span class="title">Voice Chat · Team 5 ↔ Team 3</span>
+            <div class="controls">
+                <span id="wsPill" class="pill">Disconnected</span>
+                <button id="micBtn">Start</button>
+                <button id="menuBtn" class="icon-btn" title="Session settings" aria-label="Session settings">&#8942;</button>
+            </div>
         </div>
-    </div>
 
-    <div class="metrics-bar" aria-label="Turn latency breakdown">
-        <span class="metric">STT:<strong id="mStt">—</strong></span>
-        <span class="metric">AI:<strong id="mAi">—</strong></span>
-        <span class="metric">TTS:<strong id="mTts">—</strong></span>
-        <span class="metric">Total:<strong id="mTotal">—</strong></span>
-    </div>
-
-    <div class="wave-stage">
-        <canvas id="waveCanvas" width="960" height="230"></canvas>
-    </div>
-
-    <div class="status-line" id="statusLine"></div>
-    <div class="chat-wrap" id="chatLog"></div>
-    <audio id="replyAudio"></audio>
-    <div class="bottom-bar">
-        <button id="playBtn" class="play-btn" disabled>&#9654; Play</button>
-        <div class="speed-bar">
-            <label for="speedSlider">TTS Speed:</label>
-            <input id="speedSlider" type="range" min="0.7" max="1.3" step="0.05" value="1.0" />
-            <span id="speedVal" class="speed-val">1.0x</span>
+        <div class="metrics-bar" aria-label="Turn latency breakdown">
+            <span class="metric">STT:<strong id="mStt">—</strong></span>
+            <span class="metric">AI:<strong id="mAi">—</strong></span>
+            <span class="metric">TTS:<strong id="mTts">—</strong></span>
+            <span class="metric">Total:<strong id="mTotal">—</strong></span>
         </div>
-    </div>
-</main>
+
+        <div class="wave-stage">
+            <canvas id="waveCanvas" width="960" height="210"></canvas>
+        </div>
+
+        <div class="status-line" id="statusLine"></div>
+        <div class="chat-wrap" id="chatLog"></div>
+        <audio id="replyAudio"></audio>
+
+        <div class="bottom-bar">
+            <div class="bottom-spacer"></div>
+            <button id="playBtn" class="play-btn" aria-label="Play or pause response" disabled>
+                <svg id="playIcon" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+            </button>
+            <div class="speed-bar">
+                <label for="speedSlider">TTS Speed:</label>
+                <input id="speedSlider" type="range" min="0.7" max="1.3" step="0.05" value="1.0" />
+                <span id="speedVal" class="speed-val">1.0x</span>
+            </div>
+        </div>
+    </main>
+
+    <!-- Live Pipeline Diagram -->
+    <aside class="pipeline-panel" aria-label="Live pipeline flow">
+        <div class="pipeline-card">
+            <div class="pipeline-title">Live Flow</div>
+
+            <div class="pipe-node" id="node-vad">
+                <div class="pipe-node-title">Mic &amp; VAD</div>
+                <div class="pipe-node-sub">Speech detection</div>
+            </div>
+            <div class="pipe-edge" id="edge-stt"></div>
+
+            <div class="pipe-node" id="node-stt">
+                <div class="pipe-node-title">STT</div>
+                <div class="pipe-node-sub">Deepgram Nova-3</div>
+            </div>
+            <div class="pipe-edge" id="edge-ai"></div>
+
+            <div class="pipe-node" id="node-ai">
+                <div class="pipe-node-title">AI Engine</div>
+                <div class="pipe-node-sub">Team 3</div>
+            </div>
+            <div class="pipe-edge" id="edge-tts"></div>
+
+            <div class="pipe-node" id="node-tts">
+                <div class="pipe-node-title">TTS</div>
+                <div class="pipe-node-sub">Cartesia Sonic</div>
+            </div>
+            <div class="pipe-edge" id="edge-playback"></div>
+
+            <div class="pipe-node" id="node-playback">
+                <div class="pipe-node-title">Audio Out</div>
+                <div class="pipe-node-sub">Speaker</div>
+            </div>
+        </div>
+    </aside>
+</div>
 
 <div id="drawerBackdrop" class="drawer-backdrop"></div>
 <aside id="sideDrawer" class="side-drawer" aria-hidden="true">
@@ -380,6 +573,25 @@
     closeDrawerBtn.addEventListener("click", () => setDrawer(false));
     drawerBackdrop.addEventListener("click", () => setDrawer(false));
 
+    /* Live Pipeline Diagram State */
+    const STAGES = ["vad", "stt", "ai", "tts", "playback"];
+    function setActiveStage(stage) {
+        for (const s of STAGES) {
+            const node = document.getElementById("node-" + s);
+            if (node) {
+                node.classList.toggle("active", s === stage);
+                node.classList.toggle("is-playback", s === stage && stage === "playback");
+            }
+        }
+        for (const e of ["stt", "ai", "tts", "playback"]) {
+            const edge = document.getElementById("edge-" + e);
+            if (edge) {
+                edge.classList.toggle("flowing", e === stage);
+                edge.classList.toggle("blue", e === stage && stage === "playback");
+            }
+        }
+    }
+
     /* WebSocket + SSE chat pipeline */
     const TARGET_SAMPLE_RATE = 16000;
     const SEND_CHUNK_BYTES = 3200; // 100ms PCM 16kHz 16-bit mono
@@ -400,6 +612,10 @@
     const speedSlider = document.getElementById("speedSlider");
     const speedVal = document.getElementById("speedVal");
     const playBtn = document.getElementById("playBtn");
+    const playIcon = document.getElementById("playIcon");
+
+    const PLAY_SVG = '<path d="M8 5v14l11-7z"/>';
+    const PAUSE_SVG = '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>';
 
     function syncSessionTtsSpeed() {
         const sid = sessionInput.value.trim();
@@ -426,16 +642,16 @@
 
     replyAudio.addEventListener("play", () => {
         playBtn.classList.add("playing");
-        playBtn.innerHTML = "&#10074;&#10074; Playing";
+        playIcon.innerHTML = PAUSE_SVG;
+        setActiveStage("playback");
     });
-    replyAudio.addEventListener("pause", () => {
+    function onAudioStop() {
         playBtn.classList.remove("playing");
-        playBtn.innerHTML = "&#9654; Play";
-    });
-    replyAudio.addEventListener("ended", () => {
-        playBtn.classList.remove("playing");
-        playBtn.innerHTML = "&#9654; Play";
-    });
+        playIcon.innerHTML = PLAY_SVG;
+        setActiveStage(recording ? "vad" : "idle");
+    }
+    replyAudio.addEventListener("pause", onAudioStop);
+    replyAudio.addEventListener("ended", onAudioStop);
 
     let ws = null;
     let sse = null;
@@ -450,19 +666,44 @@
     let pendingBytes = [];
     let pendingLen = 0;
     let currentAudioUrl = null;
+    let openTimingBox = null;
 
     function setWsPill(cls, text) {
         wsPill.className = "pill " + (cls || "");
         wsPill.textContent = text;
     }
 
-    function appendChat(role, text) {
+    function appendChat(role, text, timings) {
         if (!text || !text.trim()) return;
-        const div = document.createElement("div");
-        div.className = "msg " + role;
-        div.setAttribute("dir", "auto");
-        div.textContent = text.trim();
-        chatLog.appendChild(div);
+        const group = document.createElement("div");
+        group.className = "msg-group " + role;
+
+        const bubble = document.createElement("div");
+        bubble.className = "msg " + role;
+        bubble.setAttribute("dir", "auto");
+        bubble.textContent = text.trim();
+        group.appendChild(bubble);
+
+        if (role === "ai" && timings) {
+            const box = document.createElement("div");
+            box.className = "msg-timings";
+            box.innerHTML = `<span>STT: <strong>${timings.sttMs}ms</strong></span>
+                <span>AI: <strong>${timings.aiMs}ms</strong></span>
+                <span>TTS: <strong>${timings.ttsMs}ms</strong></span>
+                <span>Total: <strong>${timings.totalMs}ms</strong></span>`;
+            group.appendChild(box);
+
+            bubble.addEventListener("click", () => {
+                const wasOpen = box.classList.contains("open");
+                if (openTimingBox && openTimingBox !== box) {
+                    openTimingBox.classList.remove("open");
+                }
+                box.classList.toggle("open", !wasOpen);
+                openTimingBox = !wasOpen ? box : null;
+            });
+        }
+
+        chatLog.appendChild(group);
         chatLog.scrollTop = chatLog.scrollHeight;
     }
 
@@ -556,13 +797,17 @@
     function openDiagnosticsStream(sessionId) {
         if (sse) sse.close();
         sse = new EventSource(`/api/test/chat-events?sessionId=${encodeURIComponent(sessionId)}`);
+        sse.addEventListener("stage", e => {
+            const data = JSON.parse(e.data);
+            setActiveStage(data.stage);
+        });
         sse.addEventListener("child", e => {
             const data = JSON.parse(e.data);
             appendChat("user", data.text);
         });
         sse.addEventListener("character", e => {
             const data = JSON.parse(e.data);
-            appendChat("ai", data.text);
+            appendChat("ai", data.text, data);
             mStt.textContent = `${data.sttMs}ms`;
             mAi.textContent = `${data.aiMs}ms`;
             mTts.textContent = `${data.ttsMs}ms`;
@@ -662,6 +907,7 @@
                 sourceNode.connect(processorNode);
                 processorNode.connect(audioCtx.destination);
                 recording = true;
+                setActiveStage("vad");
                 micBtn.textContent = "Stop";
                 micBtn.classList.add("recording");
                 statusLine.textContent = "Listening...";
@@ -688,6 +934,7 @@
                 ws.close();
             }
             if (sse) sse.close();
+            setActiveStage("idle");
             micBtn.textContent = "Start";
             micBtn.classList.remove("recording");
             setWsPill("", "Disconnected");

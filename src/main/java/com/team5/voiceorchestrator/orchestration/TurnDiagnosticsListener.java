@@ -6,6 +6,9 @@ package com.team5.voiceorchestrator.orchestration;
  */
 public interface TurnDiagnosticsListener {
 
+    default void onStageChanged(String sessionId, String turnId, String stage) {
+    }
+
     default void onChildTranscript(String sessionId, String turnId, String text) {
     }
 

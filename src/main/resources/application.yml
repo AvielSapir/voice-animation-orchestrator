@@ -21,7 +21,7 @@ orchestrator:
     chunk-duration-ms: 20
   vad:
     silence-threshold-ms: 500
-    energy-threshold: 0.025
+    energy-threshold: 0.015
     min-speech-duration-ms: 320
   ai:
     base-url: ${AI_ENGINE_BASE_URL:http://localhost:8081}
@@ -35,9 +35,9 @@ orchestrator:
       - openai/gpt-oss-120b
       - openai/gpt-oss-20b
   stt:
-    provider: ${STT_PROVIDER:groq}
-    model: ${STT_MODEL:whisper-large-v3}
-    api-key: ${STT_API_KEY:${GROQ_API_KEY:}}
+    provider: ${STT_PROVIDER:deepgram}
+    model: ${STT_MODEL:nova-3}
+    api-key: ${STT_API_KEY:${DEEPGRAM_API_KEY:${GROQ_API_KEY:}}}
     language: he
     timeout-ms: 8000
   tts:

@@ -157,6 +157,14 @@ public class VoiceTestController implements TurnDiagnosticsListener {
     }
 
     @Override
+    public void onStageChanged(String sessionId, String turnId, String stage) {
+        sendSse(sessionId, "stage", Map.of(
+                "turnId", turnId != null ? turnId : "",
+                "stage", stage != null ? stage : "idle"
+        ));
+    }
+
+    @Override
     public void onChildTranscript(String sessionId, String turnId, String text) {
         sendSse(sessionId, "child", Map.of(
                 "turnId", turnId != null ? turnId : "",

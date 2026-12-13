@@ -13,8 +13,8 @@ import java.util.Map;
 @RestController
 public class VersionController {
 
-    public static final String APP_VERSION = "V1.2";
-    public static final String PUSH_DATE = "2026-12-13 01:03 (IST)";
+    public static final String APP_VERSION = "V1.4";
+    public static final String PUSH_DATE = "2026-12-13 18:43 (IST)";
     public static final String SERVICE_NAME = "voice-animation-orchestrator";
 
     @GetMapping(value = "/api/version", produces = MediaType.APPLICATION_JSON_VALUE)
