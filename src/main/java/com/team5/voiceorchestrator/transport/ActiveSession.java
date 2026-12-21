@@ -30,7 +30,7 @@ public class ActiveSession {
 
     public static final int MAX_BUFFERED_CHUNKS = 512;
     public static final int MAX_OUTBOUND_MESSAGES = 256;
-    private static final int MAX_TRACKED_TURN_IDS = 64;
+    private static final int MAX_TRACKED_TURN_IDS = 512;
 
     private static final Logger log = LoggerFactory.getLogger(ActiveSession.class);
 
@@ -239,17 +239,28 @@ public class ActiveSession {
     }
 
     /**
-     * Claims {@code turnId} so duplicate outbound packets for the same turn are suppressed.
+     * Claims {@code turnId} (or a specific streamed chunk key) so duplicate outbound packets are suppressed.
      */
     public boolean tryClaimTurnId(String turnId) {
+        return tryClaimTurnPacket(turnId, null, null);
+    }
+
+    /**
+     * Claims a specific {@code (turnId, chunkIndex, isFinal)} packet so duplicate outbound frames
+     * for the same chunk are suppressed while allowing streamed chunks of the same turn through.
+     */
+    public boolean tryClaimTurnPacket(String turnId, Integer chunkIndex, Boolean isFinal) {
         if (turnId == null || turnId.isBlank()) {
             return true;
         }
+        String claimKey = (chunkIndex == null && isFinal == null)
+                ? turnId
+                : turnId + "#" + chunkIndex + "#" + isFinal;
         synchronized (dispatchedTurnIds) {
-            if (dispatchedTurnIds.contains(turnId)) {
+            if (dispatchedTurnIds.contains(claimKey)) {
                 return false;
             }
-            dispatchedTurnIds.add(turnId);
+            dispatchedTurnIds.add(claimKey);
             if (dispatchedTurnIds.size() > MAX_TRACKED_TURN_IDS) {
                 Iterator<String> iterator = dispatchedTurnIds.iterator();
                 if (iterator.hasNext()) {

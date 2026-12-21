@@ -47,6 +47,15 @@
       "items": {
         "$ref": "#/$defs/LipSyncFrame"
       }
+    },
+    "chunkIndex": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Optional 0-based streaming chunk sequence index within a turn. Omitted for legacy single-packet responses."
+    },
+    "isFinal": {
+      "type": "boolean",
+      "description": "Optional end-of-turn marker: false while more audio chunks follow for this turnId, true on the final packet (which may carry an empty audioBase64)."
     }
   },
   "$defs": {

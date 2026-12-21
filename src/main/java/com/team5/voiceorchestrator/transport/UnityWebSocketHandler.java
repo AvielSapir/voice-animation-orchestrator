@@ -218,14 +218,15 @@ public class UnityWebSocketHandler extends AbstractWebSocketHandler {
     }
 
     /**
-     * Sends a {@link UnityResponsePacket} only if its {@code turnId} has not yet been dispatched.
+     * Sends a {@link UnityResponsePacket} only if its {@code (turnId, chunkIndex, isFinal)} has not yet been dispatched.
      */
     public CompletableFuture<Boolean> sendTurnPacketOnce(String sessionId, UnityResponsePacket packet) {
         if (sessionId == null || sessionId.isBlank() || packet == null) {
             return CompletableFuture.completedFuture(false);
         }
         ActiveSession activeSession = sessionRegistry.getSession(sessionId).orElse(null);
-        if (activeSession == null || !activeSession.tryClaimTurnId(packet.turnId())) {
+        if (activeSession == null || !activeSession.tryClaimTurnPacket(
+                packet.turnId(), packet.chunkIndex(), packet.isFinal())) {
             return CompletableFuture.completedFuture(false);
         }
         return sendResponsePacket(sessionId, packet);

@@ -127,6 +127,8 @@ Schema: [`schemas/unity-response-packet.schema.json`](./schemas/unity-response-p
 | `sampleRateHz` | `integer` | Yes | Audio sample rate in Hz (locked default `16000`). Always use `packet.sampleRateHz` when creating `AudioClip.Create(...)`. |
 | `animationTriggerId` | `string` | Yes | Lowercase `snake_case` trigger from Section 5. Safe fallback if unknown: `talk_warm` or `idle`. |
 | `lipSyncFrames` | `array<LipSyncFrame>` | Yes | Non-null array of viseme keyframes. May be empty (`[]`). |
+| `chunkIndex` | `integer` | No | Optional 0-based streaming sequence index within `turnId` (`0, 1, 2, ...`). Omitted in legacy single-packet mode. |
+| `isFinal` | `boolean` | No | Optional end-of-turn marker (`false` while more audio chunks follow for this `turnId`; `true` on the final frame of the turn, which may have `audioBase64: ""`). |
 
 ### 4.1 `LipSyncFrame` Object
 
@@ -153,11 +155,12 @@ Schema: [`schemas/unity-response-packet.schema.json`](./schemas/unity-response-p
 }
 ```
 
-### 4.3 Unity Audio Playback Note
-After `byte[] pcmBytes = Convert.FromBase64String(packet.audioBase64)`:
-1. Convert `pcmBytes` (little-endian `Int16`) to `float[]` in `[-1.0f, 1.0f]` (`sampleCount = pcmBytes.Length / 2`).
-2. Construct `AudioClip.Create(packet.turnId, sampleCount, 1, packet.sampleRateHz, false)` and call `clip.SetData(samples, 0)`.
-3. Play immediately alongside `Animator.SetTrigger(packet.animationTriggerId)`.
+### 4.3 Unity Audio Playback Note (Streaming & Single-Packet)
+Team 5 streams TTS audio chunks continuously over the WebSocket as soon as they are synthesized:
+- **Streaming chunks (`chunkIndex` present):** Multiple `UnityResponsePacket` frames share the same `turnId` with `chunkIndex = 0, 1, 2, ...` and `isFinal = false`, ending with a final packet (`isFinal = true`, which may have empty `audioBase64: ""`).
+- Trigger `Animator.SetTrigger(packet.animationTriggerId)` **once** when the first chunk of a `turnId` arrives (`chunkIndex == 0` or `chunkIndex == null`).
+- For each packet with non-empty `audioBase64`, decode `byte[] pcmBytes = Convert.FromBase64String(packet.audioBase64)` (little-endian `Int16` → `float[]` in `[-1.0f, 1.0f]`) and append the samples into a per-turn streaming playback buffer / ring queue on the `AudioSource` so playback starts immediately on `chunkIndex == 0` without waiting for `isFinal == true`.
+- If `chunkIndex` is `null` (legacy single-packet), construct `AudioClip.Create(packet.turnId, sampleCount, 1, packet.sampleRateHz, false)`, call `clip.SetData(samples, 0)`, and play immediately.
 
 ---
 
@@ -208,6 +211,8 @@ namespace Team4.VoiceClient.Contracts
         public int sampleRateHz;
         public string animationTriggerId;
         public List<LipSyncFrame> lipSyncFrames = new List<LipSyncFrame>();
+        public int chunkIndex;
+        public bool isFinal;
     }
 
     [Serializable]

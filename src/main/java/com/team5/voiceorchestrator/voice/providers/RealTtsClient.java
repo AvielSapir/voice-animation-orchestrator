@@ -26,6 +26,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 /**
  * Production {@link TtsClient} backed by Cartesia's persistent WebSocket
@@ -67,6 +68,15 @@ public class RealTtsClient implements TtsClient, WebSocket.Listener {
 
     @Override
     public CompletableFuture<byte[]> synthesize(String sessionId, String text, Map<String, String> ttsDirectives) {
+        return synthesizeStreaming(sessionId, text, ttsDirectives, null);
+    }
+
+    @Override
+    public CompletableFuture<byte[]> synthesizeStreaming(
+            String sessionId,
+            String text,
+            Map<String, String> ttsDirectives,
+            Consumer<byte[]> onAudioChunk) {
         String apiKey = properties.getTts().getApiKey();
         if (apiKey == null || apiKey.isBlank()) {
             return CompletableFuture.failedFuture(
@@ -85,14 +95,24 @@ public class RealTtsClient implements TtsClient, WebSocket.Listener {
         Map<String, Object> payload = buildPayload(text, voiceId, ttsDirectives, contextId);
         long timeoutMs = Math.max(500L, properties.getTts().getTimeoutMs());
 
-        return synthesizeViaWebSocket(sessionId, contextId, payload, apiKey, timeoutMs)
+        PendingContext ctx = new PendingContext(onAudioChunk);
+        return synthesizeViaWebSocket(sessionId, contextId, ctx, payload, apiKey, timeoutMs)
                 .handle((bytes, err) -> {
                     if (err == null && bytes != null && bytes.length > 0) {
                         return CompletableFuture.completedFuture(bytes);
                     }
+                    if (ctx.emittedAnyChunk) {
+                        return CompletableFuture.completedFuture(ctx.buffer.toByteArray());
+                    }
                     log.warn("Cartesia WS TTS fallback to REST for session '{}': {}",
                             sessionId, err != null ? err.getMessage() : "empty audio");
-                    return synthesizeViaRest(sessionId, payload, apiKey, Duration.ofMillis(timeoutMs));
+                    return synthesizeViaRest(sessionId, payload, apiKey, Duration.ofMillis(timeoutMs))
+                            .thenApply(restBytes -> {
+                                if (restBytes != null && restBytes.length > 0 && onAudioChunk != null) {
+                                    onAudioChunk.accept(restBytes);
+                                }
+                                return restBytes;
+                            });
                 })
                 .thenCompose(f -> f);
     }
@@ -100,6 +120,7 @@ public class RealTtsClient implements TtsClient, WebSocket.Listener {
     private CompletableFuture<byte[]> synthesizeViaWebSocket(
             String sessionId,
             String contextId,
+            PendingContext ctx,
             Map<String, Object> payload,
             String apiKey,
             long timeoutMs) {
@@ -110,7 +131,6 @@ public class RealTtsClient implements TtsClient, WebSocket.Listener {
             return CompletableFuture.failedFuture(ex);
         }
 
-        PendingContext ctx = new PendingContext();
         pendingContexts.put(contextId, ctx);
 
         return ensureWebSocket(apiKey)
@@ -252,6 +272,10 @@ public class RealTtsClient implements TtsClient, WebSocket.Listener {
                 if (!b64.isEmpty()) {
                     byte[] pcm = Base64.getDecoder().decode(b64);
                     ctx.buffer.writeBytes(pcm);
+                    if (ctx.onChunk != null && pcm.length > 0) {
+                        ctx.emittedAnyChunk = true;
+                        ctx.onChunk.accept(pcm);
+                    }
                 }
             } else if ("done".equals(type)) {
                 pendingContexts.remove(contextId);
@@ -287,5 +311,11 @@ public class RealTtsClient implements TtsClient, WebSocket.Listener {
     private static final class PendingContext {
         final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         final CompletableFuture<byte[]> future = new CompletableFuture<>();
+        final Consumer<byte[]> onChunk;
+        volatile boolean emittedAnyChunk;
+
+        PendingContext(Consumer<byte[]> onChunk) {
+            this.onChunk = onChunk;
+        }
     }
 }

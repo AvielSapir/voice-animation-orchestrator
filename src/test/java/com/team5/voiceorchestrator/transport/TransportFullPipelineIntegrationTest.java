@@ -105,11 +105,20 @@ class TransportFullPipelineIntegrationTest {
         assertThat(packet.turnId()).isNotBlank();
         assertThat(packet.sampleRateHz()).isEqualTo(16000);
         assertThat(packet.animationTriggerId()).isNotBlank();
+        assertThat(packet.chunkIndex()).isEqualTo(0);
+        assertThat(packet.isFinal()).isFalse();
         assertThat(Base64.getDecoder().decode(packet.audioBase64())).isNotEmpty();
 
-        // Ensure deduplication prevented sending the same turn packet twice
+        String finalJson = unityQueue.poll(10, TimeUnit.SECONDS);
+        assertThat(finalJson).isNotNull();
+        UnityResponsePacket finalPacket = objectMapper.readValue(finalJson, UnityResponsePacket.class);
+        assertThat(finalPacket.turnId()).isEqualTo(packet.turnId());
+        assertThat(finalPacket.chunkIndex()).isEqualTo(1);
+        assertThat(finalPacket.isFinal()).isTrue();
+
+        // Ensure deduplication prevented sending duplicate frames beyond chunk 0 + final marker
         Thread.sleep(200);
-        assertThat(unityReceived).hasSize(1);
+        assertThat(unityReceived).hasSize(2);
 
         unitySocket.close(CloseStatus.NORMAL);
         assertThat(unityClosed.await(5, TimeUnit.SECONDS)).isTrue();

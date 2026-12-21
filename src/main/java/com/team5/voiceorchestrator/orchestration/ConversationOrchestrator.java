@@ -29,6 +29,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
 /**
@@ -331,7 +332,28 @@ public class ConversationOrchestrator {
                                 if (customSpeed != null) {
                                     ttsDirectives.put("speed", String.valueOf(customSpeed));
                                 }
-                                return tts.synthesize(sessionId, aiResponse.replyText(), ttsDirectives)
+                                AtomicInteger chunkCounter = new AtomicInteger(0);
+                                return tts.synthesizeStreaming(
+                                                sessionId,
+                                                aiResponse.replyText(),
+                                                ttsDirectives,
+                                                pcmChunk -> {
+                                                    if (pcmChunk == null || pcmChunk.length == 0
+                                                            || isTurnCancelledOrClosed(turnManager, sessionId, turnId)) {
+                                                        return;
+                                                    }
+                                                    int idx = chunkCounter.getAndIncrement();
+                                                    publishUnityResponse(new UnityResponsePacket(
+                                                            sessionId,
+                                                            turnId,
+                                                            Base64.getEncoder().encodeToString(pcmChunk),
+                                                            sampleRateHz,
+                                                            animationTriggerId,
+                                                            List.of(),
+                                                            idx,
+                                                            false
+                                                    ));
+                                                })
                                         .thenApply(audioBytes -> {
                                             long ttsMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - ttsStartNs);
                                             long totalMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - turnStartNs);
@@ -341,14 +363,29 @@ public class ConversationOrchestrator {
                                             if (isTurnCancelledOrClosed(turnManager, sessionId, turnId)) {
                                                 return Optional.<UnityResponsePacket>empty();
                                             }
-                                            UnityResponsePacket packet = new UnityResponsePacket(
-                                                    sessionId,
-                                                    turnId,
-                                                    Base64.getEncoder().encodeToString(audioBytes),
-                                                    sampleRateHz,
-                                                    animationTriggerId,
-                                                    List.of()
-                                            );
+                                            int streamedCount = chunkCounter.get();
+                                            UnityResponsePacket packet;
+                                            if (streamedCount == 0) {
+                                                packet = new UnityResponsePacket(
+                                                        sessionId,
+                                                        turnId,
+                                                        Base64.getEncoder().encodeToString(audioBytes),
+                                                        sampleRateHz,
+                                                        animationTriggerId,
+                                                        List.of()
+                                                );
+                                            } else {
+                                                packet = new UnityResponsePacket(
+                                                        sessionId,
+                                                        turnId,
+                                                        "",
+                                                        sampleRateHz,
+                                                        animationTriggerId,
+                                                        List.of(),
+                                                        streamedCount,
+                                                        true
+                                                );
+                                            }
                                             publishUnityResponse(packet);
                                             if (diagnostics != null) {
                                                 diagnostics.onCharacterTurnCompleted(

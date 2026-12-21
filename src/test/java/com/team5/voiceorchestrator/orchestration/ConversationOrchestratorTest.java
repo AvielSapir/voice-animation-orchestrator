@@ -73,14 +73,18 @@ class ConversationOrchestratorTest {
         Optional<UnityResponsePacket> result = orchestrator.handleAudioChunk("s1", new byte[]{0, 0}).join();
 
         assertThat(result).isPresent();
-        UnityResponsePacket packet = result.get();
-        assertThat(packet.sessionId()).isEqualTo("s1");
-        assertThat(packet.turnId()).isNotBlank();
-        assertThat(packet.sampleRateHz()).isEqualTo(24000);
-        assertThat(packet.animationTriggerId()).isEqualTo("wave_hello");
-        assertThat(packet.audioBase64()).isEqualTo(Base64.getEncoder().encodeToString(new byte[]{9, 8, 7}));
+        UnityResponsePacket finalPacket = result.get();
+        assertThat(finalPacket.sessionId()).isEqualTo("s1");
+        assertThat(finalPacket.turnId()).isNotBlank();
+        assertThat(finalPacket.sampleRateHz()).isEqualTo(24000);
+        assertThat(finalPacket.animationTriggerId()).isEqualTo("wave_hello");
+        assertThat(finalPacket.isFinal()).isTrue();
 
-        assertThat(unityPackets).containsExactly(packet);
+        assertThat(unityPackets).hasSize(2);
+        assertThat(unityPackets.get(0).chunkIndex()).isEqualTo(0);
+        assertThat(unityPackets.get(0).isFinal()).isFalse();
+        assertThat(unityPackets.get(0).audioBase64()).isEqualTo(Base64.getEncoder().encodeToString(new byte[]{9, 8, 7}));
+        assertThat(unityPackets.get(1)).isEqualTo(finalPacket);
         assertThat(aiRequests).containsExactly(new AiTurnRequest("s1", "שלום"));
 
         // Second turn
@@ -290,7 +294,9 @@ class ConversationOrchestratorTest {
         Optional<UnityResponsePacket> secondResult = orchestrator.handleAudioChunk("barge-s1", new byte[]{3, 4}).join();
         assertThat(secondResult).isPresent();
         assertThat(secondResult.get().animationTriggerId()).isEqualTo(AnimationMapper.DEFAULT_SPEAKING_TRIGGER);
-        assertThat(unityPackets).hasSize(1);
+        assertThat(unityPackets).hasSize(2);
+        assertThat(unityPackets.get(0).isFinal()).isFalse();
+        assertThat(unityPackets.get(1).isFinal()).isTrue();
 
         orchestrator.onSessionClosed("barge-s1");
         assertThat(turnManager.getActiveTurnId("barge-s1")).isEmpty();

@@ -73,21 +73,22 @@ class OrchestratorPipelineTest {
         simulator.sendSessionEnd(sessionId);
 
         assertThat(maybePacket).isPresent();
-        UnityResponsePacket packet = maybePacket.get();
+        UnityResponsePacket finalPacket = maybePacket.get();
 
-        assertThat(packet.sessionId()).isEqualTo(sessionId);
-        assertThat(packet.turnId()).isNotBlank();
-        assertThat(packet.sampleRateHz()).isEqualTo(16_000);
-        assertThat(packet.animationTriggerId()).isNotBlank();
-        assertThat(packet.lipSyncFrames()).isNotNull();
+        assertThat(finalPacket.sessionId()).isEqualTo(sessionId);
+        assertThat(finalPacket.turnId()).isNotBlank();
+        assertThat(finalPacket.sampleRateHz()).isEqualTo(16_000);
+        assertThat(finalPacket.animationTriggerId()).isNotBlank();
+        assertThat(finalPacket.lipSyncFrames()).isNotNull();
+        assertThat(finalPacket.isFinal()).isTrue();
 
-        byte[] decodedPcm = Base64.getDecoder().decode(packet.audioBase64());
+        assertThat(unityResponsePublisher.getPackets()).hasSize(2);
+        UnityResponsePacket audioChunk = unityResponsePublisher.getPackets().get(0);
+        assertThat(audioChunk.chunkIndex()).isEqualTo(0);
+        assertThat(audioChunk.isFinal()).isFalse();
+        byte[] decodedPcm = Base64.getDecoder().decode(audioChunk.audioBase64());
         assertThat(decodedPcm).isNotEmpty();
-
-        assertThat(unityResponsePublisher.getPackets())
-                .hasSize(1)
-                .first()
-                .isEqualTo(packet);
+        assertThat(unityResponsePublisher.getPackets().get(1)).isEqualTo(finalPacket);
 
         assertThat(simulator.getSentControlMessages())
                 .extracting(UnityControlMessage::type)
