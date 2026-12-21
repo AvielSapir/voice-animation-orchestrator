@@ -574,12 +574,6 @@
                   <td>כן</td>
                   <td>מה שהילד אמר עכשיו בקול, לאחר שהומר לעברית על ידי מנוע התמלול.</td>
                 </tr>
-                <tr>
-                  <th scope="row"><code lang="en" dir="ltr">liveSteering</code></th>
-                  <td>טקסט (UTF-8)</td>
-                  <td>לא (אופציונלי)</td>
-                  <td>הנחיה סמויה מהמטפל שהתקבלה מצוות 1 (חוזה 2) ומועברת לצוות 3 לשילוב בתשובה.</td>
-                </tr>
               </tbody>
             </table>
           </div>
@@ -590,8 +584,7 @@
               <figcaption id="fig-ai-req-json">דוגמה לבקשת JSON שנשלחת לצוות 3:</figcaption>
               <pre role="region" aria-labelledby="fig-ai-req-json" tabindex="0"><code lang="en" dir="ltr">{
   "sessionId": "session-child-402",
-  "transcript": "היום היה לי קצת קשה בהפסקה כי אף אחד לא רצה לשחק איתי",
-  "liveSteering": "עודד אותו לשתף מי היה איתו ומה הרגיש, בטון רגוע"
+  "transcript": "היום היה לי קצת קשה בהפסקה כי אף אחד לא רצה לשחק איתי"
 }</code></pre>
             </figure>
           </details>
@@ -741,13 +734,6 @@
                 אם שרת ה-AI לא זמין לרגע, עבר Timeout (5 שניות) או החזיר פלט משובש — הלקוח שלנו בצוות 5 <strong>לא מבצע Retry אוטומטי</strong> (וכך מונע כפילויות), ושומר על תור של Turn אחד בכל פעם לכל <code lang="en" dir="ltr">sessionId</code>. במקום לקרוס, הוא מחזיר אוטומטית משפט מרגיע בעברית בטון עדין עם <code lang="en" dir="ltr">talk_warm</code>.
                 <br />אם צוות 3 מחזיר <strong><code lang="en" dir="ltr">410 Gone</code></strong> (המפגש נסגר בצוות 2/3), צוות 5 עוצר שליחת Turns נוספים ומנקה את הסשן בלי להקריא הודעת Fallback.
                 <br /><strong>אימות פנימי:</strong> הבקשות נשלחות עם הכותרת <code lang="en" dir="ltr">X-Internal-Service-Key</code> מתוך משתנה סביבה.
-              </p>
-            </div>
-            <div class="sub-card-light">
-              <span class="tag tag-ochre">הנחיות מטפל בזמן אמת</span>
-              <h3>איפה נכנס <code lang="en" dir="ltr">Live Steering</code>?</h3>
-              <p class="text-secondary">
-                המטפל יכול לכוון את הדמות מאחורי הקלעים תוך כדי מפגש. הנחיה זו מגיעה מצוות 1 לצוות 5 דרך חוזה 2 (<code lang="en" dir="ltr">/ws/therapist</code>) ומועברת אל צוות 3 בתוך השדה <code lang="en" dir="ltr">liveSteering</code> של <code lang="en" dir="ltr">AiTurnRequest</code>.
               </p>
             </div>
           </div>

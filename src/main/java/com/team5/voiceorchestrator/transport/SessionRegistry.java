@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Thread-safe in-memory registry of active session rooms mapped by {@code sessionId}.
- * Coordinates Unity (Contract 3) and Therapist (Contract 2) sockets while preventing
+ * Coordinates Unity (Contract 3) sockets while preventing
  * duplicate connections and guaranteeing full resource cleanup on disconnect.
  */
 @Component
@@ -51,34 +51,6 @@ public class SessionRegistry {
     }
 
     /**
-     * Registers a Therapist WebSocket for {@code sessionId}, cleanly superseding any previous Therapist socket.
-     */
-    public ActiveSession registerTherapistSession(String sessionId, WebSocketSession socket) {
-        validateRegistrationArgs(sessionId, socket);
-        AtomicReference<WebSocketSession> superseded = new AtomicReference<>();
-
-        ActiveSession active = sessions.compute(sessionId, (id, existing) -> {
-            ActiveSession session = (existing == null || existing.isClosed()) ? new ActiveSession(id) : existing;
-            WebSocketSession previous = session.getTherapistSession();
-            if (previous != null && previous != socket) {
-                superseded.set(previous);
-                session.setTherapistAuthenticated(false);
-            } else if (previous == null) {
-                session.setTherapistAuthenticated(false);
-            }
-            session.setTherapistSession(socket);
-            return session;
-        });
-
-        WebSocketSession oldSocket = superseded.get();
-        if (oldSocket != null) {
-            log.info("Superseding previous Therapist WebSocket '{}' for session '{}'.", oldSocket.getId(), sessionId);
-            ActiveSession.closeQuietly(oldSocket, CloseStatus.NORMAL);
-        }
-        return active;
-    }
-
-    /**
      * Unregisters a Unity socket only if it is still the active Unity socket for {@code sessionId}.
      * Removes and cleans up the room if no sockets remain attached.
      *
@@ -91,30 +63,6 @@ public class SessionRegistry {
         AtomicBoolean removedActive = new AtomicBoolean(false);
         sessions.computeIfPresent(sessionId, (id, session) -> {
             if (session.clearUnitySessionIfMatches(socket)) {
-                removedActive.set(true);
-                if (session.isEmpty()) {
-                    session.closeAndClear();
-                    return null;
-                }
-            }
-            return session;
-        });
-        return removedActive.get();
-    }
-
-    /**
-     * Unregisters a Therapist socket only if it is still the active Therapist socket for {@code sessionId}.
-     * Removes and cleans up the room if no sockets remain attached.
-     *
-     * @return {@code true} if this socket was the active Therapist connection for the session
-     */
-    public boolean unregisterTherapistSession(String sessionId, WebSocketSession socket) {
-        if (sessionId == null || sessionId.isBlank() || socket == null) {
-            return false;
-        }
-        AtomicBoolean removedActive = new AtomicBoolean(false);
-        sessions.computeIfPresent(sessionId, (id, session) -> {
-            if (session.clearTherapistSessionIfMatches(socket)) {
                 removedActive.set(true);
                 if (session.isEmpty()) {
                     session.closeAndClear();

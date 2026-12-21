@@ -15,8 +15,7 @@ import java.util.concurrent.CompletableFuture;
  * Deterministic mock implementation of {@link AiClient} active under the {@code mock} Spring profile.
  *
  * <p>Produces Contract 4-compliant plain spoken Hebrew {@link AiTurnResponse} payloads with standard
- * {@code ttsDirectives} and locked-catalog {@code animationTriggerId} values, and adapts responses
- * when optional {@code liveSteering} instructions are provided.
+ * {@code ttsDirectives} and locked-catalog {@code animationTriggerId} values.
  */
 @Service
 @Profile("mock")
@@ -38,11 +37,6 @@ public class MockAiClient implements AiClient {
     @Override
     public CompletableFuture<AiTurnResponse> requestTurn(AiTurnRequest request) {
         Objects.requireNonNull(request, "request must not be null");
-
-        String steering = request.liveSteering();
-        if (steering != null && !steering.isBlank()) {
-            return CompletableFuture.completedFuture(buildSteeredResponse(steering));
-        }
         return CompletableFuture.completedFuture(buildRegularResponse(request.transcript()));
     }
 
@@ -83,56 +77,6 @@ public class MockAiClient implements AiClient {
 
         return new AiTurnResponse(
                 "אני מקשיב לך ושמח שאתה משתף אותי. תרצה לספר לי עוד קצת על מה שקרה?",
-                directives("warm", "normal", "normal", "conversational"),
-                "talk_warm"
-        );
-    }
-
-    private AiTurnResponse buildSteeredResponse(String liveSteering) {
-        String normalized = liveSteering.toLowerCase(Locale.ROOT);
-
-        if (containsAny(normalized, "רגוע", "הרגע", "נשימה", "שקט", "calm", "sooth", "gentle")) {
-            return new AiTurnResponse(
-                    "אני כאן איתך, בוא ניקח נשימה עמוקה ורגועה ביחד. אפשר לדבר לאט בקצב שנוח לך.",
-                    directives("calm", "slow", "low", "soothing"),
-                    "talk_calm"
-            );
-        }
-
-        if (containsAny(normalized, "עודד", "שבח", "כל הכבוד", "מחיאות", "encourage", "praise", "clap")) {
-            return new AiTurnResponse(
-                    "כל הכבוד לך ששיתפת אותי בזה! עשית צעד אמיץ וממש מגיעה לך מילה טובה.",
-                    directives("excited", "normal", "high", "playful"),
-                    "clap"
-            );
-        }
-
-        if (containsAny(normalized, "חיבוק", "נחם", "אמפתיה", "hug", "comfort", "empathetic")) {
-            return new AiTurnResponse(
-                    "אני שומע כמה זה כבד עכשיו, ואני שולח לך חיבוק חם ונשאר כאן לצדך.",
-                    directives("empathetic", "slow", "normal", "soothing"),
-                    "hug_gesture"
-            );
-        }
-
-        if (containsAny(normalized, "שמח", "משחק", "כיף", "happy", "playful", "cheer")) {
-            return new AiTurnResponse(
-                    "בוא נחשוב על משחק כיפי שאפשר לשחק יחד, מה הכי בא לך לעשות עכשיו?",
-                    directives("happy", "normal", "normal", "playful"),
-                    "talk_happy"
-            );
-        }
-
-        if (containsAny(normalized, "שאל", "סקרן", "הפסקה", "חבר", "ask", "curious", "explore")) {
-            return new AiTurnResponse(
-                    "סקרן אותי לשמוע עוד, מי היה איתך שם ומה הכי עזר לך באותו רגע?",
-                    directives("curious", "normal", "normal", "conversational"),
-                    "talk_curious"
-            );
-        }
-
-        return new AiTurnResponse(
-                "אני מקשיב לך בתשומת לב, ואשמח שנחשוב על זה יחד צעד אחר צעד.",
                 directives("warm", "normal", "normal", "conversational"),
                 "talk_warm"
         );

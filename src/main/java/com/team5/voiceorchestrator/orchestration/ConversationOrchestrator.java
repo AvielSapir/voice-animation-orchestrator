@@ -4,7 +4,6 @@ import com.team5.voiceorchestrator.ai.AiClient;
 import com.team5.voiceorchestrator.ai.AiSessionClosedException;
 import com.team5.voiceorchestrator.config.OrchestratorProperties;
 import com.team5.voiceorchestrator.contracts.AiTurnRequest;
-import com.team5.voiceorchestrator.contracts.TherapistTranscriptEvent;
 import com.team5.voiceorchestrator.contracts.UnityResponsePacket;
 import com.team5.voiceorchestrator.orchestration.LatencyTracker.Stage;
 import com.team5.voiceorchestrator.voice.SttClient;
@@ -49,13 +48,11 @@ public class ConversationOrchestrator {
     private final ObjectProvider<SttClient> sttClientProvider;
     private final ObjectProvider<AiClient> aiClientProvider;
     private final ObjectProvider<TtsClient> ttsClientProvider;
-    private final ObjectProvider<TherapistEventPublisher> therapistEventPublisherProvider;
     private final ObjectProvider<UnityResponsePublisher> unityResponsePublisherProvider;
     private final ObjectProvider<TurnManager> turnManagerProvider;
     private final ObjectProvider<AnimationMapper> animationMapperProvider;
     private final ObjectProvider<LatencyTracker> latencyTrackerProvider;
     private final ObjectProvider<TurnDiagnosticsListener> diagnosticsListenerProvider;
-    private final ConcurrentHashMap<String, String> pendingLiveSteering = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Double> sessionTtsSpeeds = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, ByteArrayOutputStream> fallbackAudioBuffers = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, CompletableFuture<Void>> sessionTurnQueues = new ConcurrentHashMap<>();
@@ -67,7 +64,6 @@ public class ConversationOrchestrator {
             ObjectProvider<SttClient> sttClientProvider,
             ObjectProvider<AiClient> aiClientProvider,
             ObjectProvider<TtsClient> ttsClientProvider,
-            ObjectProvider<TherapistEventPublisher> therapistEventPublisherProvider,
             ObjectProvider<UnityResponsePublisher> unityResponsePublisherProvider) {
         this(
                 properties,
@@ -75,7 +71,6 @@ public class ConversationOrchestrator {
                 sttClientProvider,
                 aiClientProvider,
                 ttsClientProvider,
-                therapistEventPublisherProvider,
                 unityResponsePublisherProvider,
                 emptyProvider(),
                 emptyProvider(),
@@ -89,7 +84,6 @@ public class ConversationOrchestrator {
             ObjectProvider<SttClient> sttClientProvider,
             ObjectProvider<AiClient> aiClientProvider,
             ObjectProvider<TtsClient> ttsClientProvider,
-            ObjectProvider<TherapistEventPublisher> therapistEventPublisherProvider,
             ObjectProvider<UnityResponsePublisher> unityResponsePublisherProvider,
             ObjectProvider<TurnManager> turnManagerProvider,
             ObjectProvider<AnimationMapper> animationMapperProvider,
@@ -100,7 +94,6 @@ public class ConversationOrchestrator {
                 sttClientProvider,
                 aiClientProvider,
                 ttsClientProvider,
-                therapistEventPublisherProvider,
                 unityResponsePublisherProvider,
                 turnManagerProvider,
                 animationMapperProvider,
@@ -116,7 +109,6 @@ public class ConversationOrchestrator {
             ObjectProvider<SttClient> sttClientProvider,
             ObjectProvider<AiClient> aiClientProvider,
             ObjectProvider<TtsClient> ttsClientProvider,
-            ObjectProvider<TherapistEventPublisher> therapistEventPublisherProvider,
             ObjectProvider<UnityResponsePublisher> unityResponsePublisherProvider,
             ObjectProvider<TurnManager> turnManagerProvider,
             ObjectProvider<AnimationMapper> animationMapperProvider,
@@ -127,7 +119,6 @@ public class ConversationOrchestrator {
         this.sttClientProvider = sttClientProvider;
         this.aiClientProvider = aiClientProvider;
         this.ttsClientProvider = ttsClientProvider;
-        this.therapistEventPublisherProvider = therapistEventPublisherProvider;
         this.unityResponsePublisherProvider = unityResponsePublisherProvider;
         this.turnManagerProvider = turnManagerProvider;
         this.animationMapperProvider = animationMapperProvider;
@@ -135,13 +126,6 @@ public class ConversationOrchestrator {
         this.diagnosticsListenerProvider = diagnosticsListenerProvider;
     }
 
-    /**
-     * Stores the latest pending covert therapist steering instruction for the given session.
-     * The instruction is consumed on the next AI turn for that session.
-     *
-     * @param sessionId   active child session identifier
-     * @param instruction covert steering instruction
-     */
     public void onSessionStarted(String sessionId) {
         if (sessionId != null && !sessionId.isBlank()) {
             permanentlyClosedSessions.remove(sessionId);
@@ -150,16 +134,6 @@ public class ConversationOrchestrator {
                 realTts.warmup();
             }
         }
-    }
-
-    public void submitLiveSteering(String sessionId, String instruction) {
-        if (sessionId == null || sessionId.isBlank() || instruction == null || instruction.isBlank()) {
-            return;
-        }
-        if (permanentlyClosedSessions.contains(sessionId)) {
-            return;
-        }
-        pendingLiveSteering.put(sessionId, instruction);
     }
 
     public void setSessionTtsSpeed(String sessionId, double speed) {
@@ -328,15 +302,12 @@ public class ConversationOrchestrator {
                     if (diagnostics != null) {
                         diagnostics.onChildTranscript(sessionId, turnId, transcript);
                     }
-                    publishTherapistEvent(TherapistTranscriptEvent.childUtterance(
-                            sessionId, turnId, transcript, System.currentTimeMillis()));
-                    String liveSteering = pendingLiveSteering.remove(sessionId);
                     if (latencyTracker != null) {
                         latencyTracker.startStage(sessionId, turnId, Stage.AI);
                     }
                     notifyStage(sessionId, turnId, "ai");
                     long aiStartNs = System.nanoTime();
-                    return ai.requestTurn(new AiTurnRequest(sessionId, transcript, liveSteering))
+                    return ai.requestTurn(new AiTurnRequest(sessionId, transcript))
                             .thenCompose(aiResponse -> {
                                 long aiMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - aiStartNs);
                                 if (latencyTracker != null) {
@@ -348,12 +319,6 @@ public class ConversationOrchestrator {
                                 String animationTriggerId = animationMapper != null
                                         ? animationMapper.mapOrFallback(aiResponse.animationTriggerId())
                                         : aiResponse.animationTriggerId();
-                                publishTherapistEvent(TherapistTranscriptEvent.characterReply(
-                                        sessionId,
-                                        turnId,
-                                        aiResponse.replyText(),
-                                        animationTriggerId,
-                                        System.currentTimeMillis()));
                                 if (latencyTracker != null) {
                                     latencyTracker.startStage(sessionId, turnId, Stage.TTS);
                                 }
@@ -425,8 +390,7 @@ public class ConversationOrchestrator {
      */
     public void onSessionClosed(String sessionId) {
         if (sessionId != null) {
-            pendingLiveSteering.remove(sessionId);
-            fallbackAudioBuffers.remove(sessionId);
+                fallbackAudioBuffers.remove(sessionId);
             synchronized (sessionTurnQueues) {
                 sessionTurnQueues.remove(sessionId);
             }
@@ -500,13 +464,6 @@ public class ConversationOrchestrator {
             }
         }
         return true;
-    }
-
-    private void publishTherapistEvent(TherapistTranscriptEvent event) {
-        TherapistEventPublisher publisher = therapistEventPublisherProvider.getIfAvailable();
-        if (publisher != null) {
-            publisher.publish(event);
-        }
     }
 
     private void publishUnityResponse(UnityResponsePacket packet) {

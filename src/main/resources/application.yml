@@ -10,7 +10,6 @@ spring:
 orchestrator:
   websocket:
     endpoint: /ws/unity
-    therapist-endpoint: /ws/therapist
     allowed-origins: "*"
     max-binary-message-size-bytes: 65536
     max-text-message-size-bytes: 16384

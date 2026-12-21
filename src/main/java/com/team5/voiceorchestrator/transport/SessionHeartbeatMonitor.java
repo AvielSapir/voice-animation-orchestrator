@@ -1,6 +1,5 @@
 package com.team5.voiceorchestrator.transport;
 
-import com.team5.voiceorchestrator.contracts.TherapistControlMessage;
 import com.team5.voiceorchestrator.contracts.UnityControlMessage;
 import com.team5.voiceorchestrator.orchestration.ConversationOrchestrator;
 import jakarta.annotation.PostConstruct;
@@ -19,7 +18,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Periodically sends keep-alive {@code ping} frames on idle Unity/Therapist WebSockets
+ * Periodically sends keep-alive {@code ping} frames on idle Unity WebSockets
  * and gracefully closes & cleans up sessions that exceed the idle timeout.
  */
 @Component
@@ -33,7 +32,6 @@ public class SessionHeartbeatMonitor {
 
     private final SessionRegistry sessionRegistry;
     private final UnityWebSocketHandler unityWebSocketHandler;
-    private final TherapistWebSocketHandler therapistWebSocketHandler;
     private final ConversationOrchestrator conversationOrchestrator;
     private final long heartbeatIntervalMs;
     private final long idleTimeoutMs;
@@ -45,12 +43,10 @@ public class SessionHeartbeatMonitor {
     public SessionHeartbeatMonitor(
             SessionRegistry sessionRegistry,
             UnityWebSocketHandler unityWebSocketHandler,
-            TherapistWebSocketHandler therapistWebSocketHandler,
             ConversationOrchestrator conversationOrchestrator) {
         this(
                 sessionRegistry,
                 unityWebSocketHandler,
-                therapistWebSocketHandler,
                 conversationOrchestrator,
                 DEFAULT_HEARTBEAT_INTERVAL_MS,
                 DEFAULT_IDLE_TIMEOUT_MS,
@@ -61,14 +57,12 @@ public class SessionHeartbeatMonitor {
     SessionHeartbeatMonitor(
             SessionRegistry sessionRegistry,
             UnityWebSocketHandler unityWebSocketHandler,
-            TherapistWebSocketHandler therapistWebSocketHandler,
             ConversationOrchestrator conversationOrchestrator,
             long heartbeatIntervalMs,
             long idleTimeoutMs,
             long checkPeriodMs) {
         this.sessionRegistry = sessionRegistry;
         this.unityWebSocketHandler = unityWebSocketHandler;
-        this.therapistWebSocketHandler = therapistWebSocketHandler;
         this.conversationOrchestrator = conversationOrchestrator;
         this.heartbeatIntervalMs = heartbeatIntervalMs;
         this.idleTimeoutMs = idleTimeoutMs;
@@ -110,7 +104,6 @@ public class SessionHeartbeatMonitor {
                 continue;
             }
             checkUnityChannel(active, now);
-            checkTherapistChannel(active, now);
         }
     }
 
@@ -142,42 +135,6 @@ public class SessionHeartbeatMonitor {
             unityWebSocketHandler.sendControlMessage(
                     sessionId,
                     UnityControlMessage.of(UnityControlMessage.TYPE_PING, sessionId, now.toEpochMilli())
-            );
-        }
-    }
-
-    private void checkTherapistChannel(ActiveSession active, Instant now) {
-        WebSocketSession socket = active.getTherapistSession();
-        if (socket == null) {
-            return;
-        }
-        String sessionId = active.getSessionId();
-        Instant lastActivity = active.getTherapistLastActivityAt() != null
-                ? active.getTherapistLastActivityAt()
-                : active.getLastActivityAt();
-        long idleMs = Duration.between(lastActivity, now).toMillis();
-
-        if (!socket.isOpen() || idleMs >= idleTimeoutMs) {
-            log.warn("Therapist WebSocket '{}' timed out for session '{}' after {} ms; closing cleanly.",
-                    socket.getId(), sessionId, idleMs);
-            ActiveSession.closeQuietly(socket,
-                    new CloseStatus(CloseStatus.GOING_AWAY.getCode(), "Session heartbeat timeout"));
-            sessionRegistry.unregisterTherapistSession(sessionId, socket);
-            return;
-        }
-
-        long sinceLastPingMs = Duration.between(active.getTherapistLastPingSentAt(), now).toMillis();
-        if (idleMs >= heartbeatIntervalMs && sinceLastPingMs >= heartbeatIntervalMs) {
-            active.markTherapistPingSent(now);
-            therapistWebSocketHandler.sendControlMessage(
-                    sessionId,
-                    new TherapistControlMessage(
-                            TherapistControlMessage.TYPE_PING,
-                            sessionId,
-                            null,
-                            null,
-                            now.toEpochMilli()
-                    )
             );
         }
     }

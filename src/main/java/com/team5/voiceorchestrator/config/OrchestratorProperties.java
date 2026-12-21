@@ -75,7 +75,6 @@ public class OrchestratorProperties {
 
     public static class WebSocket {
         private String endpoint = "/ws/unity";
-        private String therapistEndpoint = "/ws/therapist";
         private String allowedOrigins = "*";
         private int maxBinaryMessageSizeBytes = 65536;
         private int maxTextMessageSizeBytes = 16384;
@@ -86,14 +85,6 @@ public class OrchestratorProperties {
 
         public void setEndpoint(String endpoint) {
             this.endpoint = endpoint;
-        }
-
-        public String getTherapistEndpoint() {
-            return therapistEndpoint;
-        }
-
-        public void setTherapistEndpoint(String therapistEndpoint) {
-            this.therapistEndpoint = therapistEndpoint;
         }
 
         public String getAllowedOrigins() {

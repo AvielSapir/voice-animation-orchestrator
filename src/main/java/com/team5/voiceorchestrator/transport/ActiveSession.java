@@ -23,9 +23,8 @@ import java.util.function.Consumer;
 
 /**
  * Holds thread-safe runtime state for a single child therapy session room,
- * coordinating the Unity child WebSocket, optional Therapist UI WebSocket,
- * PCM chunk normalization, bounded FIFO inbound/outbound buffering,
- * per-channel heartbeat tracking, and live steering instructions.
+ * coordinating the Unity child WebSocket, PCM chunk normalization, bounded FIFO
+ * inbound/outbound buffering, and per-channel heartbeat tracking.
  */
 public class ActiveSession {
 
@@ -45,18 +44,11 @@ public class ActiveSession {
     private volatile Instant unityLastPingSentAt = Instant.EPOCH;
     private final OutboundChannel unityOutbound = new OutboundChannel("unity");
 
-    private volatile WebSocketSession therapistSession;
-    private volatile Instant therapistLastActivityAt;
-    private volatile Instant therapistLastPingSentAt = Instant.EPOCH;
-    private volatile boolean therapistAuthenticated;
-    private final OutboundChannel therapistOutbound = new OutboundChannel("therapist");
-
     private final ConcurrentLinkedQueue<byte[]> inboundAudioBuffer = new ConcurrentLinkedQueue<>();
     private final AtomicInteger bufferedAudioCount = new AtomicInteger(0);
     private final AtomicBoolean drainingAudio = new AtomicBoolean(false);
     private final ByteArrayOutputStream partialPcmBuffer = new ByteArrayOutputStream();
 
-    private final ConcurrentLinkedQueue<String> liveSteeringQueue = new ConcurrentLinkedQueue<>();
     private final LinkedHashSet<String> dispatchedTurnIds = new LinkedHashSet<>();
 
     public ActiveSession(String sessionId) {
@@ -68,7 +60,6 @@ public class ActiveSession {
         this.createdAt = now;
         this.lastActivityAt = now;
         this.unityLastActivityAt = now;
-        this.therapistLastActivityAt = now;
     }
 
     public String getSessionId() {
@@ -109,28 +100,6 @@ public class ActiveSession {
         this.unityLastPingSentAt = at != null ? at : Instant.now();
     }
 
-    public Instant getTherapistLastActivityAt() {
-        return therapistLastActivityAt;
-    }
-
-    public Instant getTherapistLastPingSentAt() {
-        return therapistLastPingSentAt;
-    }
-
-    public void touchTherapist() {
-        touchTherapist(Instant.now());
-    }
-
-    void touchTherapist(Instant at) {
-        Instant timestamp = at != null ? at : Instant.now();
-        this.therapistLastActivityAt = timestamp;
-        this.lastActivityAt = timestamp;
-    }
-
-    public void markTherapistPingSent(Instant at) {
-        this.therapistLastPingSentAt = at != null ? at : Instant.now();
-    }
-
     public boolean isClosed() {
         return closed.get();
     }
@@ -156,38 +125,6 @@ public class ActiveSession {
             return true;
         }
         return false;
-    }
-
-    public WebSocketSession getTherapistSession() {
-        return therapistSession;
-    }
-
-    public void setTherapistSession(WebSocketSession therapistSession) {
-        this.therapistSession = therapistSession;
-        Instant now = Instant.now();
-        this.therapistLastActivityAt = now;
-        this.therapistLastPingSentAt = Instant.EPOCH;
-        this.lastActivityAt = now;
-    }
-
-    /**
-     * Clears the active Therapist socket and resets auth state only if it matches the given socket instance.
-     */
-    public boolean clearTherapistSessionIfMatches(WebSocketSession candidate) {
-        if (candidate != null && this.therapistSession == candidate) {
-            this.therapistSession = null;
-            this.therapistAuthenticated = false;
-            return true;
-        }
-        return false;
-    }
-
-    public boolean isTherapistAuthenticated() {
-        return therapistAuthenticated;
-    }
-
-    public void setTherapistAuthenticated(boolean therapistAuthenticated) {
-        this.therapistAuthenticated = therapistAuthenticated;
     }
 
     /**
@@ -324,21 +261,6 @@ public class ActiveSession {
         }
     }
 
-    public void offerLiveSteering(String instruction) {
-        if (!closed.get() && instruction != null && !instruction.isBlank()) {
-            liveSteeringQueue.offer(instruction);
-            touchTherapist();
-        }
-    }
-
-    public String pollLiveSteering() {
-        return liveSteeringQueue.poll();
-    }
-
-    public String peekLiveSteering() {
-        return liveSteeringQueue.peek();
-    }
-
     /**
      * Sends a UTF-8 JSON text frame to the active Unity socket without throwing on closed connections.
      */
@@ -354,23 +276,8 @@ public class ActiveSession {
                 () -> unitySession, jsonPayload, executor, closed, this::touchUnity, sessionId);
     }
 
-    /**
-     * Sends a UTF-8 JSON text frame to the active Therapist socket without throwing on closed connections.
-     */
-    public boolean sendTherapistText(String jsonPayload) {
-        return therapistOutbound.sendSync(therapistSession, jsonPayload, closed, this::touchTherapist, sessionId);
-    }
-
-    /**
-     * Enqueues a UTF-8 JSON text frame for ordered asynchronous delivery to the active Therapist socket.
-     */
-    public CompletableFuture<Boolean> enqueueTherapistTextAsync(String jsonPayload, Executor executor) {
-        return therapistOutbound.enqueueAsync(
-                () -> therapistSession, jsonPayload, executor, closed, this::touchTherapist, sessionId);
-    }
-
     public boolean isEmpty() {
-        return unitySession == null && therapistSession == null;
+        return unitySession == null;
     }
 
     /**
@@ -383,22 +290,16 @@ public class ActiveSession {
         }
         inboundAudioBuffer.clear();
         bufferedAudioCount.set(0);
-        liveSteeringQueue.clear();
         synchronized (dispatchedTurnIds) {
             dispatchedTurnIds.clear();
         }
-        therapistAuthenticated = false;
 
         unityOutbound.clearAndFailAll();
-        therapistOutbound.clearAndFailAll();
 
         WebSocketSession unity = this.unitySession;
         this.unitySession = null;
-        WebSocketSession therapist = this.therapistSession;
-        this.therapistSession = null;
 
         closeQuietly(unity, CloseStatus.NORMAL);
-        closeQuietly(therapist, CloseStatus.NORMAL);
     }
 
     public static void closeQuietly(WebSocketSession session, CloseStatus status) {

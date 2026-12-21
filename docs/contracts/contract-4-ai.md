@@ -36,15 +36,13 @@ Schema: [`schemas/ai-turn-request.schema.json`](./schemas/ai-turn-request.schema
 | --- | --- | --- | --- |
 | `sessionId` | `string` | Yes | Non-blank active child session identifier. Team 3 uses this key to fetch and maintain session context (character persona, patient background, session goals, conversation history). |
 | `transcript` | `string` | Yes | Non-blank UTF-8 Hebrew text transcribed from the child's completed speech utterance. |
-| `liveSteering` | `string` | No | Optional covert therapist steering instruction forwarded by Team 5 from Contract 2 (`live_steering`), omitted when null. |
 
 ### 2.1 Request JSON Example
 
 ```json
 {
   "sessionId": "session-child-402",
-  "transcript": "היום היה לי קצת קשה בהפסקה כי אף אחד לא רצה לשחק איתי",
-  "liveSteering": "עודד אותו לשתף מי היה איתו ומה הרגיש, בטון רגוע"
+  "transcript": "היום היה לי קצת קשה בהפסקה כי אף אחד לא רצה לשחק איתי"
 }
 ```
 
@@ -54,13 +52,8 @@ Schema: [`schemas/ai-turn-request.schema.json`](./schemas/ai-turn-request.schema
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record AiTurnRequest(
         String sessionId,
-        String transcript,
-        String liveSteering
-) {
-    public AiTurnRequest(String sessionId, String transcript) {
-        this(sessionId, transcript, null);
-    }
-}
+        String transcript
+) {}
 ```
 
 ---
@@ -154,16 +147,15 @@ Team 3 MUST choose `animationTriggerId` from this locked catalog (identical to C
 
 ---
 
-## 7. Safety Guardrails & Live Steering Boundary
+## 7. Safety Guardrails
 
 1. **Child Safety Guardrails:** Team 3 is responsible for enforcing content safety, distress detection, and age-appropriate Hebrew phrasing *before* returning `AiTurnResponse`. Team 5 treats `replyText` as ready-to-speak output.
-2. **Therapist Live Steering (`v1.1.0`):** Therapist `live_steering` instructions arrive at Team 5 from Team 1 via Contract 2 (`/ws/therapist`) and are forwarded by Team 5 in the optional `liveSteering` field of `AiTurnRequest` so Team 3 can inject them into the turn prompt.
 
 ---
 
 ## 8. Agent Implementation Checklist (Team 3)
 
-- [ ] Expose `POST /api/v1/turn` accepting `AiTurnRequest(sessionId, transcript, liveSteering)` in UTF-8 JSON (where `liveSteering` is optional/nullable).
+- [ ] Expose `POST /api/v1/turn` accepting `AiTurnRequest(sessionId, transcript)` in UTF-8 JSON.
 - [ ] Enforce LLM **Structured Output** so `replyText`, `ttsDirectives`, and `animationTriggerId` are always returned in valid JSON matching [`ai-turn-response.schema.json`](./schemas/ai-turn-response.schema.json).
 - [ ] Strip/forbid markdown, emojis, and parenthetical stage directions from `replyText`.
 - [ ] Constrain `animationTriggerId` to the 10 triggers in Section 5 (default `"talk_warm"`).

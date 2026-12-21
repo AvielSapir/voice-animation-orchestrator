@@ -51,65 +51,6 @@ class MockAiClientTest {
         assertThat(response.ttsDirectives().get("emotion")).isEqualTo("empathetic");
     }
 
-    @Test
-    void regularTurnWithBlankSteeringBehavesLikeUnsteeredTurn() throws Exception {
-        AiTurnRequest unsteered = new AiTurnRequest("session-1", "שלום");
-        AiTurnRequest blankSteered = new AiTurnRequest("session-1", "שלום", "   ");
-
-        AiTurnResponse unsteeredResponse = client.requestTurn(unsteered).get();
-        AiTurnResponse blankResponse = client.requestTurn(blankSteered).get();
-
-        assertValidContract4Response(unsteeredResponse);
-        assertThat(blankResponse).isEqualTo(unsteeredResponse);
-        assertThat(unsteeredResponse.animationTriggerId()).isEqualTo("wave");
-    }
-
-    @Test
-    void liveSteeringAdaptsResponseAndRemainsValidPerContract4() throws Exception {
-        String transcript = "אני לא יודע מה לעשות עכשיו";
-        AiTurnResponse baseline = client.requestTurn(new AiTurnRequest("session-402", transcript)).get();
-
-        AiTurnResponse calmSteered = client.requestTurn(new AiTurnRequest(
-                "session-402",
-                transcript,
-                "דבר בטון רגוע ועזור לו לקחת נשימה"
-        )).get();
-        assertValidContract4Response(calmSteered);
-        assertThat(calmSteered).isNotEqualTo(baseline);
-        assertThat(calmSteered.animationTriggerId()).isEqualTo("talk_calm");
-        assertThat(calmSteered.ttsDirectives())
-                .containsEntry("emotion", "calm")
-                .containsEntry("pace", "slow")
-                .containsEntry("style", "soothing");
-
-        AiTurnResponse clapSteered = client.requestTurn(new AiTurnRequest(
-                "session-402",
-                transcript,
-                "עודד אותו ושבח אותו על השיתוף"
-        )).get();
-        assertValidContract4Response(clapSteered);
-        assertThat(clapSteered).isNotEqualTo(baseline);
-        assertThat(clapSteered.animationTriggerId()).isEqualTo("clap");
-        assertThat(clapSteered.ttsDirectives()).containsEntry("emotion", "excited");
-
-        AiTurnResponse curiousSteered = client.requestTurn(new AiTurnRequest(
-                "session-402",
-                transcript,
-                "תשאל אותו מי היה איתו בהפסקה"
-        )).get();
-        assertValidContract4Response(curiousSteered);
-        assertThat(curiousSteered).isNotEqualTo(baseline);
-        assertThat(curiousSteered.animationTriggerId()).isEqualTo("talk_curious");
-
-        AiTurnResponse genericSteered = client.requestTurn(new AiTurnRequest(
-                "session-402",
-                transcript,
-                "הכוונה מיוחדת מהמטפל"
-        )).get();
-        assertValidContract4Response(genericSteered);
-        assertThat(genericSteered).isNotEqualTo(baseline);
-    }
-
     private static void assertValidContract4Response(AiTurnResponse response) {
         assertThat(response).isNotNull();
 

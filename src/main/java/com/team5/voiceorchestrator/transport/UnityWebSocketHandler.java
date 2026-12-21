@@ -29,8 +29,7 @@ import java.util.concurrent.Executor;
  * WebSocket handler for Team 4's Unity client on {@code /ws/unity} (Contract 3).
  * <p>
  * Marked {@link Primary} so {@code config/WebSocketConfig} automatically selects this bean
- * even when additional {@code WebSocketHandler} beans (such as {@link TherapistWebSocketHandler})
- * exist in the application context.
+ * in the application context.
  */
 @Component
 @Primary

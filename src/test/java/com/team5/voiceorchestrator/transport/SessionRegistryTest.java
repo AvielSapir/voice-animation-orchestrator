@@ -32,24 +32,16 @@ class SessionRegistryTest {
     }
 
     @Test
-    void registerUnityAndTherapistShareSameRoomAndCleanUpOnDisconnect() {
+    void registerAndUnregisterUnitySessionCleansUpOnDisconnect() {
         SessionRegistry registry = new SessionRegistry();
         WebSocketSession unity = mockSocket("u-1", true);
-        WebSocketSession therapist = mockSocket("t-1", true);
 
         ActiveSession roomFromUnity = registry.registerUnitySession("s-1", unity);
-        ActiveSession roomFromTherapist = registry.registerTherapistSession("s-1", therapist);
 
-        assertThat(roomFromTherapist).isSameAs(roomFromUnity);
         assertThat(registry.activeSessionCount()).isEqualTo(1);
         assertThat(roomFromUnity.getUnitySession()).isSameAs(unity);
-        assertThat(roomFromUnity.getTherapistSession()).isSameAs(therapist);
 
         assertThat(registry.unregisterUnitySession("s-1", unity)).isTrue();
-        assertThat(registry.activeSessionCount()).isEqualTo(1);
-        assertThat(registry.getSession("s-1")).isPresent();
-
-        assertThat(registry.unregisterTherapistSession("s-1", therapist)).isTrue();
         assertThat(registry.activeSessionCount()).isZero();
         assertThat(registry.getSession("s-1")).isEmpty();
         assertThat(roomFromUnity.isClosed()).isTrue();
@@ -76,25 +68,6 @@ class SessionRegistryTest {
         // Disconnecting newSocket cleans up the room
         assertThat(registry.unregisterUnitySession("s-dup", newSocket)).isTrue();
         assertThat(registry.getSession("s-dup")).isEmpty();
-    }
-
-    @Test
-    void duplicateTherapistConnectionSupersedesOldSocketAndResetsAuth() throws IOException {
-        SessionRegistry registry = new SessionRegistry();
-        WebSocketSession oldTherapist = mockSocket("t-old", true);
-        WebSocketSession newTherapist = mockSocket("t-new", true);
-
-        ActiveSession session = registry.registerTherapistSession("s-th", oldTherapist);
-        session.setTherapistAuthenticated(true);
-
-        registry.registerTherapistSession("s-th", newTherapist);
-
-        verify(oldTherapist).close(CloseStatus.NORMAL);
-        assertThat(session.isTherapistAuthenticated()).isFalse();
-        assertThat(session.getTherapistSession()).isSameAs(newTherapist);
-        assertThat(registry.unregisterTherapistSession("s-th", oldTherapist)).isFalse();
-        assertThat(registry.unregisterTherapistSession("s-th", newTherapist)).isTrue();
-        assertThat(registry.activeSessionCount()).isZero();
     }
 
     @Test
@@ -143,11 +116,8 @@ class SessionRegistryTest {
                     for (int i = 0; i < sessionsPerThread; i++) {
                         String sid = "session-" + workerId + "-" + i;
                         WebSocketSession u = mockSocket("u-" + sid, true);
-                        WebSocketSession th = mockSocket("th-" + sid, true);
                         registry.registerUnitySession(sid, u);
-                        registry.registerTherapistSession(sid, th);
                         registry.unregisterUnitySession(sid, u);
-                        registry.unregisterTherapistSession(sid, th);
                     }
                 } catch (Throwable ex) {
                     failures.incrementAndGet();

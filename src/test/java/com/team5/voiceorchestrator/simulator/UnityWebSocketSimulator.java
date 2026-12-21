@@ -12,8 +12,8 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Test simulator that mimics Team 4's Unity WebSocket client by driving
- * {@link ConversationOrchestrator} directly with {@link UnityControlMessage}s,
- * 20ms 16kHz 16-bit mono {@code PCM_S16LE} audio chunks, and therapist live steering,
+ * {@link ConversationOrchestrator} directly with {@link UnityControlMessage}s and
+ * 20ms 16kHz 16-bit mono {@code PCM_S16LE} audio chunks,
  * without depending on the {@code transport} layer.
  */
 public class UnityWebSocketSimulator {
@@ -126,16 +126,6 @@ public class UnityWebSocketSimulator {
         }
 
         return response;
-    }
-
-    /**
-     * Submits a covert therapist live-steering instruction for the next turn.
-     *
-     * @param sessionId   active child session identifier
-     * @param instruction steering instruction text
-     */
-    public void submitLiveSteering(String sessionId, String instruction) {
-        orchestrator.submitLiveSteering(sessionId, instruction);
     }
 
     /**

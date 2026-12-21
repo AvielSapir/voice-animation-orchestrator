@@ -4,7 +4,6 @@ import com.team5.voiceorchestrator.ai.AiClient;
 import com.team5.voiceorchestrator.config.OrchestratorProperties;
 import com.team5.voiceorchestrator.contracts.AiTurnRequest;
 import com.team5.voiceorchestrator.contracts.AiTurnResponse;
-import com.team5.voiceorchestrator.contracts.TherapistTranscriptEvent;
 import com.team5.voiceorchestrator.contracts.UnityResponsePacket;
 import com.team5.voiceorchestrator.voice.SttClient;
 import com.team5.voiceorchestrator.voice.TtsClient;
@@ -35,7 +34,6 @@ class ConversationOrchestratorTest {
                 providerOf(null),
                 providerOf((req) -> CompletableFuture.completedFuture(new AiTurnResponse("hi", Map.of(), "talk_warm"))),
                 providerOf((s, t, d) -> CompletableFuture.completedFuture(new byte[]{1, 2})),
-                providerOf(null),
                 providerOf(null)
         );
 
@@ -48,7 +46,6 @@ class ConversationOrchestratorTest {
         OrchestratorProperties props = new OrchestratorProperties();
         props.getAudio().setSampleRateHz(24000);
 
-        List<TherapistTranscriptEvent> therapistEvents = new ArrayList<>();
         List<UnityResponsePacket> unityPackets = new ArrayList<>();
         List<AiTurnRequest> aiRequests = new ArrayList<>();
 
@@ -66,17 +63,11 @@ class ConversationOrchestratorTest {
                 providerOf(stt),
                 providerOf(ai),
                 providerOf(tts),
-                providerOf(therapistEvents::add),
                 providerOf(unityPackets::add)
         );
 
         assertThat(orchestrator.handleAudioChunk("s1", new byte[0]).join()).isEmpty();
         assertThat(orchestrator.handleAudioChunk("s1", new byte[]{0, 0}).join()).isEmpty();
-
-        orchestrator.submitLiveSteering("s1", "   ");
-        orchestrator.submitLiveSteering(" ", "ignored");
-        orchestrator.submitLiveSteering("s1", "first instruction");
-        orchestrator.submitLiveSteering("s1", "be extra gentle");
 
         assertThat(orchestrator.handleAudioChunk("s1", new byte[]{1, 2, 3}).join()).isEmpty();
         Optional<UnityResponsePacket> result = orchestrator.handleAudioChunk("s1", new byte[]{0, 0}).join();
@@ -90,23 +81,12 @@ class ConversationOrchestratorTest {
         assertThat(packet.audioBase64()).isEqualTo(Base64.getEncoder().encodeToString(new byte[]{9, 8, 7}));
 
         assertThat(unityPackets).containsExactly(packet);
-        assertThat(aiRequests).containsExactly(new AiTurnRequest("s1", "שלום", "be extra gentle"));
+        assertThat(aiRequests).containsExactly(new AiTurnRequest("s1", "שלום"));
 
-        assertThat(therapistEvents).hasSize(2);
-        assertThat(therapistEvents.get(0).speaker()).isEqualTo(TherapistTranscriptEvent.SPEAKER_CHILD);
-        assertThat(therapistEvents.get(0).text()).isEqualTo("שלום");
-        assertThat(therapistEvents.get(0).turnId()).isEqualTo(packet.turnId());
-        assertThat(therapistEvents.get(0).animationTriggerId()).isNull();
-
-        assertThat(therapistEvents.get(1).speaker()).isEqualTo(TherapistTranscriptEvent.SPEAKER_CHARACTER);
-        assertThat(therapistEvents.get(1).text()).isEqualTo("היי חבר!");
-        assertThat(therapistEvents.get(1).turnId()).isEqualTo(packet.turnId());
-        assertThat(therapistEvents.get(1).animationTriggerId()).isEqualTo("wave_hello");
-
-        // Second turn should not reuse the already consumed liveSteering instruction
+        // Second turn
         assertThat(orchestrator.handleAudioChunk("s1", new byte[]{4, 5}).join()).isEmpty();
         orchestrator.handleAudioChunk("s1", new byte[]{0, 0}).join();
-        assertThat(aiRequests.get(1).liveSteering()).isNull();
+        assertThat(aiRequests).hasSize(2);
     }
 
     @Test
@@ -146,13 +126,11 @@ class ConversationOrchestratorTest {
                 providerOf(stt),
                 providerOf(ai),
                 providerOf(tts),
-                providerOf(null),
                 providerOf(null)
         );
 
         assertThat(orchestrator.handleAudioChunk("s2", new byte[]{1}).join()).isEmpty();
 
-        orchestrator.submitLiveSteering("s2", "stale steering");
         orchestrator.onSessionClosed("s2");
         assertThat(resetSessionId.get()).isEqualTo("s2");
 
@@ -160,7 +138,7 @@ class ConversationOrchestratorTest {
         Optional<UnityResponsePacket> result = orchestrator.handleAudioChunk("s2", new byte[]{1, 2}).join();
         assertThat(result).isPresent();
         assertThat(sttReceivedAudio.get()).containsExactly(10, 20, 30);
-        assertThat(aiRequests).containsExactly(new AiTurnRequest("s2", "מה נשמע", null));
+        assertThat(aiRequests).containsExactly(new AiTurnRequest("s2", "מה נשמע"));
     }
 
     @Test
@@ -198,7 +176,7 @@ class ConversationOrchestratorTest {
 
         ConversationOrchestrator orchestrator = new ConversationOrchestrator(
                 properties, providerOf(vad), providerOf(stt), providerOf(ai), providerOf(tts),
-                providerOf(null), providerOf(null)
+                providerOf(null)
         );
 
         CompletableFuture<Optional<UnityResponsePacket>> f1 = orchestrator.handleAudioChunk("seq-s1", new byte[]{1});
@@ -234,7 +212,7 @@ class ConversationOrchestratorTest {
 
         ConversationOrchestrator orchestrator = new ConversationOrchestrator(
                 properties, providerOf(vad), providerOf(stt), providerOf(ai), providerOf(tts),
-                providerOf(null), providerOf(null)
+                providerOf(null)
         );
 
         assertThat(orchestrator.handleAudioChunk("closed-s1", new byte[]{1}).join()).isEmpty();
@@ -249,7 +227,6 @@ class ConversationOrchestratorTest {
         AnimationMapper animationMapper = new AnimationMapper();
         LatencyTracker latencyTracker = new LatencyTracker();
 
-        List<TherapistTranscriptEvent> therapistEvents = new java.util.concurrent.CopyOnWriteArrayList<>();
         List<UnityResponsePacket> unityPackets = new java.util.concurrent.CopyOnWriteArrayList<>();
 
         java.util.concurrent.CountDownLatch aiStarted = new java.util.concurrent.CountDownLatch(1);
@@ -287,7 +264,6 @@ class ConversationOrchestratorTest {
                 providerOf(stt),
                 providerOf(ai),
                 providerOf(tts),
-                providerOf(therapistEvents::add),
                 providerOf(unityPackets::add),
                 providerOf(turnManager),
                 providerOf(animationMapper),
@@ -309,18 +285,12 @@ class ConversationOrchestratorTest {
 
         assertThat(cancelledFuture.join()).isEmpty();
         assertThat(unityPackets).isEmpty();
-        assertThat(therapistEvents)
-                .extracting(TherapistTranscriptEvent::speaker)
-                .containsExactly(TherapistTranscriptEvent.SPEAKER_CHILD);
 
         // Next turn completes normally and AnimationMapper falls back "invalid_trigger" -> "talk_warm"
-        therapistEvents.clear();
         Optional<UnityResponsePacket> secondResult = orchestrator.handleAudioChunk("barge-s1", new byte[]{3, 4}).join();
         assertThat(secondResult).isPresent();
         assertThat(secondResult.get().animationTriggerId()).isEqualTo(AnimationMapper.DEFAULT_SPEAKING_TRIGGER);
         assertThat(unityPackets).hasSize(1);
-        assertThat(therapistEvents).hasSize(2);
-        assertThat(therapistEvents.get(1).animationTriggerId()).isEqualTo(AnimationMapper.DEFAULT_SPEAKING_TRIGGER);
 
         orchestrator.onSessionClosed("barge-s1");
         assertThat(turnManager.getActiveTurnId("barge-s1")).isEmpty();
