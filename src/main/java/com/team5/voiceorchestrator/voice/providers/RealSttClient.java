@@ -55,6 +55,23 @@ public class RealSttClient implements StreamingSttClient {
         this.webClient = webClientBuilder.build();
     }
 
+    /**
+     * Pre-warms DNS, TLS, and HTTP/WebClient connection pools for the configured STT provider
+     * so the first spoken turn does not pay cold-start handshake latency.
+     */
+    public void warmup() {
+        String provider = properties.getStt().getProvider();
+        String targetUrl = "deepgram".equalsIgnoreCase(provider)
+                ? "https://api.deepgram.com/v1/listen"
+                : "https://api.groq.com/openai/v1/models";
+        webClient.head()
+                .uri(targetUrl)
+                .exchangeToMono(resp -> resp.releaseBody())
+                .timeout(Duration.ofSeconds(4))
+                .onErrorResume(err -> reactor.core.publisher.Mono.empty())
+                .subscribe();
+    }
+
     @Override
     public void streamAudioChunk(String sessionId, byte[] audioChunk) {
         if (sessionId == null || sessionId.isBlank() || audioChunk == null || audioChunk.length == 0) {

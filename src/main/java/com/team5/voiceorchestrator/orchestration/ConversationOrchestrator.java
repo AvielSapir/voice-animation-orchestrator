@@ -134,6 +134,14 @@ public class ConversationOrchestrator {
             if (tts instanceof com.team5.voiceorchestrator.voice.providers.RealTtsClient realTts) {
                 realTts.warmup();
             }
+            SttClient stt = sttClientProvider.getIfAvailable();
+            if (stt instanceof com.team5.voiceorchestrator.voice.providers.RealSttClient realStt) {
+                realStt.warmup();
+            }
+            AiClient ai = aiClientProvider.getIfAvailable();
+            if (ai instanceof com.team5.voiceorchestrator.ai.RemoteAiClient remoteAi) {
+                remoteAi.warmup();
+            }
         }
     }
 

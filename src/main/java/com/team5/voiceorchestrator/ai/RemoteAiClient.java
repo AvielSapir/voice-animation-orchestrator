@@ -46,6 +46,24 @@ public class RemoteAiClient implements AiClient {
         this.webClient = webClientBuilder.build();
     }
 
+    /**
+     * Pre-warms DNS, TLS, Reactor Netty connection pool, and wakes up Team 3's Railway container
+     * on startup so the first conversation turn is fast.
+     */
+    public void warmup() {
+        String baseUrl = properties.getAi().getBaseUrl();
+        if (baseUrl == null || baseUrl.isBlank()) {
+            return;
+        }
+        String healthUrl = baseUrl.endsWith("/") ? baseUrl + "actuator/health" : baseUrl + "/actuator/health";
+        webClient.get()
+                .uri(healthUrl)
+                .exchangeToMono(resp -> resp.releaseBody())
+                .timeout(Duration.ofSeconds(5))
+                .onErrorResume(err -> Mono.empty())
+                .subscribe();
+    }
+
     @Override
     public CompletableFuture<AiTurnResponse> requestTurn(AiTurnRequest request) {
         if (request == null || request.sessionId() == null || request.sessionId().isBlank()) {
