@@ -667,6 +667,117 @@
     let pendingLen = 0;
     let currentAudioUrl = null;
     let openTimingBox = null;
+    let playbackCtx = null;
+    let streamState = {
+        turnId: null,
+        chunks: [],
+        sampleRateHz: 16000,
+        nextTime: 0,
+        activeSources: 0,
+        finalReceived: false
+    };
+
+    function resetStreamPlayback(turnId, sampleRateHz) {
+        if (playbackCtx) {
+            try { playbackCtx.close(); } catch (_) {}
+            playbackCtx = null;
+        }
+        streamState = {
+            turnId,
+            chunks: [],
+            sampleRateHz: sampleRateHz || 16000,
+            nextTime: 0,
+            activeSources: 0,
+            finalReceived: false
+        };
+    }
+
+    function base64ToUint8(b64) {
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return bytes;
+    }
+
+    function pcmBytesToWavBlob(pcmBytes, sampleRateHz) {
+        const pcmLen = pcmBytes.length;
+        const wav = new ArrayBuffer(44 + pcmLen);
+        const v = new DataView(wav);
+        const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); };
+        writeStr(0, "RIFF");
+        v.setUint32(4, 36 + pcmLen, true);
+        writeStr(8, "WAVE");
+        writeStr(12, "fmt ");
+        v.setUint32(16, 16, true);
+        v.setUint16(20, 1, true);
+        v.setUint16(22, 1, true);
+        v.setUint32(24, sampleRateHz || 16000, true);
+        v.setUint32(28, (sampleRateHz || 16000) * 2, true);
+        v.setUint16(32, 2, true);
+        v.setUint16(34, 16, true);
+        writeStr(36, "data");
+        v.setUint32(40, pcmLen, true);
+        new Uint8Array(wav, 44).set(pcmBytes);
+        return new Blob([wav], { type: "audio/wav" });
+    }
+
+    async function scheduleStreamPcmChunk(pcmBytes, sampleRateHz) {
+        if (!pcmBytes || pcmBytes.length < 2) return;
+        if (!playbackCtx) {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            playbackCtx = new Ctx({ sampleRate: sampleRateHz || 16000 });
+        }
+        if (playbackCtx.state === "suspended") {
+            await playbackCtx.resume().catch(() => {});
+        }
+        const sampleCount = Math.floor(pcmBytes.length / 2);
+        const buffer = playbackCtx.createBuffer(1, sampleCount, sampleRateHz || 16000);
+        const channel = buffer.getChannelData(0);
+        const view = new DataView(pcmBytes.buffer, pcmBytes.byteOffset, pcmBytes.byteLength);
+        for (let i = 0; i < sampleCount; i++) {
+            channel[i] = view.getInt16(i * 2, true) / 32768.0;
+        }
+
+        const src = playbackCtx.createBufferSource();
+        src.buffer = buffer;
+        src.connect(playbackCtx.destination);
+
+        const now = playbackCtx.currentTime;
+        if (streamState.nextTime < now + 0.02) {
+            streamState.nextTime = now + 0.02;
+        }
+        const startAt = streamState.nextTime;
+        streamState.nextTime = startAt + buffer.duration;
+        streamState.activeSources++;
+
+        playBtn.classList.add("playing");
+        playIcon.innerHTML = PAUSE_SVG;
+        setActiveStage("playback");
+
+        src.onended = () => {
+            streamState.activeSources = Math.max(0, streamState.activeSources - 1);
+            if (streamState.activeSources === 0 && streamState.finalReceived) {
+                onAudioStop();
+            }
+        };
+        src.start(startAt);
+    }
+
+    function finalizeReplayWav() {
+        const totalLen = streamState.chunks.reduce((acc, c) => acc + c.length, 0);
+        if (totalLen === 0) return;
+        const merged = new Uint8Array(totalLen);
+        let offset = 0;
+        for (const c of streamState.chunks) {
+            merged.set(c, offset);
+            offset += c.length;
+        }
+        const wavBlob = pcmBytesToWavBlob(merged, streamState.sampleRateHz);
+        if (currentAudioUrl) URL.revokeObjectURL(currentAudioUrl);
+        currentAudioUrl = URL.createObjectURL(wavBlob);
+        replyAudio.src = currentAudioUrl;
+        playBtn.disabled = false;
+    }
 
     function setWsPill(cls, text) {
         wsPill.className = "pill " + (cls || "");
@@ -836,14 +947,23 @@
                 if (typeof event.data !== "string") return;
                 try {
                     const msg = JSON.parse(event.data);
-                    if (msg.audioBase64 && msg.turnId) {
+                    if (msg.turnId && msg.audioBase64 !== undefined) {
                         statusLine.textContent = "";
-                        const wavBlob = pcmBase64ToWavBlob(msg.audioBase64, msg.sampleRateHz);
-                        if (currentAudioUrl) URL.revokeObjectURL(currentAudioUrl);
-                        currentAudioUrl = URL.createObjectURL(wavBlob);
-                        replyAudio.src = currentAudioUrl;
-                        playBtn.disabled = false;
-                        await replyAudio.play().catch(() => {});
+                        if (msg.turnId !== streamState.turnId) {
+                            resetStreamPlayback(msg.turnId, msg.sampleRateHz);
+                        }
+                        if (msg.audioBase64 && msg.audioBase64.length > 0) {
+                            const pcmBytes = base64ToUint8(msg.audioBase64);
+                            streamState.chunks.push(pcmBytes);
+                            await scheduleStreamPcmChunk(pcmBytes, msg.sampleRateHz);
+                        }
+                        if (msg.isFinal === true || msg.chunkIndex === undefined || msg.chunkIndex === null) {
+                            streamState.finalReceived = true;
+                            finalizeReplayWav();
+                            if (streamState.activeSources === 0) {
+                                onAudioStop();
+                            }
+                        }
                     } else if (msg.type === "error") {
                         statusLine.textContent = msg.message || "Server error";
                     }
