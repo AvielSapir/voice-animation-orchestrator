@@ -991,6 +991,13 @@
                 return;
             }
             try {
+                if (!playbackCtx) {
+                    const Ctx = window.AudioContext || window.webkitAudioContext;
+                    playbackCtx = new Ctx({ sampleRate: TARGET_SAMPLE_RATE });
+                }
+                if (playbackCtx.state === "suspended") {
+                    await playbackCtx.resume().catch(() => {});
+                }
                 statusLine.textContent = "Connecting...";
                 syncSessionTtsSpeed();
                 openDiagnosticsStream(sessionId);
